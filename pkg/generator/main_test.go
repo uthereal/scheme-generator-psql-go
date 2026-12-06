@@ -1,14 +1,24 @@
 package generator_test
 
 import (
+	"errors"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// failingFS is a test fs.FS that always returns an error from Open.
+type failingFS struct{}
 
 // testDDL exercises core PostgreSQL data types and relations.
 const testDDL = `
@@ -170,7 +180,13 @@ alter table "users"
 alter table "posts" drop column "legacy_note";
 `
 
-// assertLineLength verifies generated files satisfy the 80-column limit.
+// Open always fails to exercise filesystem read error handling.
+func (failingFS) Open(_ string) (fs.File, error) {
+	return nil, errors.New("boom")
+}
+
+// assertLineLength verifies generated files are gofmt-clean and satisfy the
+// 80-column limit (counting tabs as 4 visual columns).
 func assertLineLength(t *testing.T, dir string, files []string) {
 	t.Helper()
 
@@ -181,30 +197,43 @@ func assertLineLength(t *testing.T, dir string, files []string) {
 		b, err := os.ReadFile(p)
 		require.NoError(t, err)
 
-		lines := strings.Split(string(b), "\n")
-		for idx, line := range lines {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "sqlStr :=") {
-				continue
-			}
+		formatted, err := format.Source(b)
+		require.NoError(t, err)
+		assert.Equal(
+			t, string(formatted), string(b),
+			"File %s is not gofmt-formatted", f,
+		)
+
+		lineNo := 0
+		for line := range strings.Lines(string(b)) {
+			lineNo++
+			clean := strings.TrimRight(line, "\r\n")
+			expanded := strings.ReplaceAll(clean, "\t", "    ")
 			assert.LessOrEqual(
-				t, len(line), 80,
-				"Line %d in %s exceeds 80 chars: %q", idx+1, f, line,
+				t, utf8.RuneCountInString(expanded), 80,
+				"Line %d in %s exceeds 80 cols: %q", lineNo, f, clean,
 			)
 		}
 	}
 }
 
-// assertNoStructTags verifies generated models contain no struct tags.
+// assertNoStructTags parses modelsPath and verifies generated model structs
+// contain no struct tags.
 func assertNoStructTags(t *testing.T, modelsPath string) {
 	t.Helper()
 
-	b, err := os.ReadFile(modelsPath)
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, modelsPath, nil, parser.AllErrors)
 	require.NoError(t, err)
 
-	content := string(b)
-	assert.NotContains(t, content, "`")
-	assert.NotContains(t, content, "json:")
-	assert.NotContains(t, content, "db:")
-	assert.NotContains(t, content, "model:")
+	ast.Inspect(file, func(n ast.Node) bool {
+		st, ok := n.(*ast.StructType)
+		if !ok || st.Fields == nil {
+			return true
+		}
+		for _, field := range st.Fields.List {
+			assert.Nil(t, field.Tag, "unexpected struct tag on generated model")
+		}
+		return true
+	})
 }

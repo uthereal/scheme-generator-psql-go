@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,85 +16,78 @@ import (
 // pgContainer maintains the shared PostgreSQL container for integration tests.
 var pgContainer *testutil.PostgresContainer
 
-// TestMain manages setup and teardown for the PostgreSQL integration tests.
-func TestMain(
-	m *testing.M,
-) {
-	ctx := context.Background()
-	ctxTimeout, cancel := context.WithTimeout(ctx, 2*time.Minute)
+func TestMain(m *testing.M) {
+	os.Exit(run(m))
+}
+
+// run manages container setup, template DB initialization, test execution, and
+// teardown so deferred cleanups always execute before os.Exit.
+func run(m *testing.M) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
 	logger := slog.Default()
 
 	var err error
-	pgContainer, err = testutil.StartPostgresContainer(ctxTimeout)
+	pgContainer, err = testutil.StartPostgresContainer(ctx)
 	if err != nil {
 		logger.ErrorContext(
-			ctxTimeout,
-			"Failed to start Postgres container.",
-			slog.Any("error", err),
+			ctx, "Failed to start Postgres container.", slog.Any("error", err),
 		)
-		os.Exit(1)
+		return 1
 	}
+	defer func() {
+		ctxStop, cancelStop := context.WithTimeout(
+			context.WithoutCancel(ctx), 30*time.Second,
+		)
+		defer cancelStop()
+		err = testutil.StopPostgresContainer(ctxStop, pgContainer)
+		if err != nil {
+			logger.WarnContext(
+				ctxStop, "Failed to stop Postgres container.",
+				slog.Any("error", err),
+			)
+		}
+	}()
 
-	mFiles := []string{
-		"migrations/01_init.sql",
-		"migrations/02_refactor_renames.sql",
-		"migrations/03_add_posts_and_comments.sql",
-		"migrations/04_composite_and_multi.sql",
-		"migrations/05_add_uuid_devices.sql",
+	mFiles, err := filepath.Glob("migrations/*.sql")
+	if err != nil {
+		logger.ErrorContext(
+			ctx, "Failed to list migration files.", slog.Any("error", err),
+		)
+		return 1
 	}
+	slices.Sort(mFiles)
 
-	var ddlParts []string
+	var cleanLines []string
 	for _, f := range mFiles {
-		var bytes []byte
-		bytes, err = os.ReadFile(f)
+		raw, err := os.ReadFile(f)
 		if err != nil {
 			logger.ErrorContext(
-				ctxTimeout,
-				"Failed to read migration file.",
-				slog.Any("error", err),
-				slog.String("file", f),
+				ctx, "Failed to read migration file.",
+				slog.Any("error", err), slog.String("file", f),
 			)
-			_ = testutil.StopPostgresContainer(ctxTimeout, pgContainer)
-			os.Exit(1)
+			return 1
 		}
-		ddlParts = append(ddlParts, string(bytes))
+		for line := range strings.Lines(string(raw)) {
+			trimmed := strings.TrimLeft(line, " \t\r\n")
+			upper := strings.ToUpper(trimmed)
+			if strings.HasPrefix(upper, "CREATE DATABASE") ||
+				strings.HasPrefix(upper, "ALTER DATABASE") {
+				continue
+			}
+			cleanLines = append(cleanLines, strings.TrimRight(line, "\r\n"))
+		}
 	}
 
-	fullDDL := strings.Join(ddlParts, "\n")
-	lines := strings.Split(fullDDL, "\n")
-	var executionLines []string
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(strings.ToUpper(line))
-		if strings.HasPrefix(trimmed, "CREATE DATABASE") ||
-			strings.HasPrefix(trimmed, "ALTER DATABASE") {
-			continue
-		}
-		executionLines = append(executionLines, line)
-	}
-	cleanDDL := strings.Join(executionLines, "\n")
-
-	err = pgContainer.SetupTemplateDB(ctxTimeout, "example_template", cleanDDL)
+	cleanDDL := strings.Join(cleanLines, "\n")
+	err = pgContainer.SetupTemplateDB(ctx, "example_template", cleanDDL)
 	if err != nil {
 		logger.ErrorContext(
-			ctxTimeout,
-			"Failed to setup template DB.",
-			slog.Any("error", err),
+			ctx, "Failed to setup template DB.", slog.Any("error", err),
 		)
-		_ = testutil.StopPostgresContainer(ctxTimeout, pgContainer)
-		os.Exit(1)
+		return 1
 	}
 
-	code := m.Run()
-
-	_ = testutil.StopPostgresContainer(ctxTimeout, pgContainer)
-	os.Exit(code)
-}
-
-// pointerTo returns a pointer to the provided value.
-func pointerTo[T any](
-	v T,
-) *T {
-	return &v
+	return m.Run()
 }

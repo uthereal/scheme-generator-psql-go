@@ -1,8 +1,10 @@
 package parser
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/pganalyze/pg_query_go/v6"
@@ -10,32 +12,21 @@ import (
 	"github.com/uthereal/scheme-generator-psql-go/internal/ast"
 )
 
-// alterTableAddColumn appends a new column definition to the specified table.
-func (p *PostgresAccumulator) alterTableAddColumn(
-	atCmd *pg_query.AlterTableCmd, schemaName string, tableName string,
+// addColumnDef parses a ColumnDef node and appends it to tbl.
+func (p *PostgresAccumulator) addColumnDef(
+	colDef *pg_query.ColumnDef, tbl *ast.Table,
 ) error {
-	if atCmd.Def == nil {
+	if colDef == nil {
 		return nil
 	}
 
-	tbl, err := p.getTable(schemaName, tableName)
-	if err != nil {
-		return err
-	}
-
-	colDefNode, ok := atCmd.Def.Node.(*pg_query.Node_ColumnDef)
-	if !ok || colDefNode.ColumnDef == nil {
-		return errors.New("expected column definition in add column")
-	}
-
-	colDef := colDefNode.ColumnDef
 	col := &ast.Column{
 		Name:       colDef.Colname,
 		IsNullable: true,
 	}
 
 	if colDef.TypeName != nil {
-		col.Type = extractTypeName(colDef.TypeName)
+		col.TypeSchema, col.Type = extractTypeSchemaAndName(colDef.TypeName)
 		col.IsArray = len(colDef.TypeName.ArrayBounds) > 0
 	}
 
@@ -49,7 +40,7 @@ func (p *PostgresAccumulator) alterTableAddColumn(
 			continue
 		}
 
-		err = p.applyColumnConstraint(constr.Constraint, col, tbl)
+		err := p.applyColumnConstraint(constr.Constraint, col, tbl)
 		if err != nil {
 			return err
 		}
@@ -59,114 +50,142 @@ func (p *PostgresAccumulator) alterTableAddColumn(
 	return nil
 }
 
+// alterTableAddColumn appends a new column definition to tbl.
+func (p *PostgresAccumulator) alterTableAddColumn(
+	atCmd *pg_query.AlterTableCmd, tbl *ast.Table,
+) error {
+	if atCmd.Def == nil {
+		return nil
+	}
+
+	colDefNode, ok := atCmd.Def.Node.(*pg_query.Node_ColumnDef)
+	if !ok || colDefNode.ColumnDef == nil {
+		return errors.New("expected column definition in add column")
+	}
+
+	if findTableColumn(tbl, colDefNode.ColumnDef.Colname) != nil {
+		if atCmd.MissingOk {
+			return nil
+		}
+		return fmt.Errorf(
+			"column '%s' already exists in table '%s.%s'",
+			colDefNode.ColumnDef.Colname, tbl.Schema.Name, tbl.Name,
+		)
+	}
+
+	return p.addColumnDef(colDefNode.ColumnDef, tbl)
+}
+
 // alterTableDropColumn removes a column and cascades removal to primary key,
 // foreign key, and unique constraints referencing it.
 func (p *PostgresAccumulator) alterTableDropColumn(
-	atCmd *pg_query.AlterTableCmd, schemaName string, tableName string,
+	atCmd *pg_query.AlterTableCmd, tbl *ast.Table,
 ) error {
-	tbl, err := p.getTable(schemaName, tableName)
-	if err != nil {
-		return err
+	if findTableColumn(tbl, atCmd.Name) == nil {
+		if atCmd.MissingOk {
+			return nil
+		}
+		return fmt.Errorf(
+			"column '%s' does not exist in table '%s.%s'",
+			atCmd.Name, tbl.Schema.Name, tbl.Name,
+		)
 	}
 
-	for i, col := range tbl.Columns {
-		if col.Name != atCmd.Name {
-			continue
-		}
-		tbl.Columns = append(tbl.Columns[:i], tbl.Columns[i+1:]...)
-		break
-	}
+	tbl.Columns = slices.DeleteFunc(tbl.Columns, func(col *ast.Column) bool {
+		return col.Name == atCmd.Name
+	})
 
-	filteredPK := make([]*ast.Column, 0, len(tbl.PrimaryKey))
-	for _, col := range tbl.PrimaryKey {
-		if col.Name != atCmd.Name {
-			filteredPK = append(filteredPK, col)
-		}
-	}
-	tbl.PrimaryKey = filteredPK
-	if len(tbl.PrimaryKey) == 0 {
+	if containsColumn(tbl.PrimaryKey, atCmd.Name) {
+		tbl.PrimaryKey = nil
 		tbl.PrimaryKeyName = ""
 	}
 
-	filteredFKs := make([]*ast.ForeignKey, 0, len(tbl.ForeignKeys))
-	for _, fk := range tbl.ForeignKeys {
-		if !containsColumn(fk.FkColumns, atCmd.Name) {
-			filteredFKs = append(filteredFKs, fk)
-		}
-	}
-	tbl.ForeignKeys = filteredFKs
-
-	filteredUniques := make(
-		[]*ast.UniqueConstraint, 0, len(tbl.UniqueConstraints),
+	tbl.ForeignKeys = slices.DeleteFunc(
+		tbl.ForeignKeys,
+		func(fk *ast.ForeignKey) bool {
+			return containsColumn(fk.FKColumns, atCmd.Name)
+		},
 	)
-	for _, uc := range tbl.UniqueConstraints {
-		if !containsColumn(uc.Columns, atCmd.Name) {
-			filteredUniques = append(filteredUniques, uc)
+
+	tbl.UniqueConstraints = slices.DeleteFunc(
+		tbl.UniqueConstraints,
+		func(uc *ast.UniqueConstraint) bool {
+			return containsColumn(uc.Columns, atCmd.Name)
+		},
+	)
+
+	for _, sc := range p.mapSchemaNameToSchema {
+		for _, other := range sc.Tables {
+			other.ForeignKeys = slices.DeleteFunc(
+				other.ForeignKeys,
+				func(fk *ast.ForeignKey) bool {
+					if !containsColumn(fk.RefColumns, atCmd.Name) {
+						return false
+					}
+					if fk.RefTable == tbl {
+						return true
+					}
+					return fk.RefTable != nil && fk.RefTable.Name == tbl.Name &&
+						fk.RefSchema != nil &&
+						fk.RefSchema.Name == tbl.Schema.Name
+				},
+			)
 		}
 	}
-	tbl.UniqueConstraints = filteredUniques
 
 	return nil
 }
 
 // alterTableColumnDefault updates or clears a default value for a column.
 func (p *PostgresAccumulator) alterTableColumnDefault(
-	atCmd *pg_query.AlterTableCmd, schemaName string, tableName string,
+	atCmd *pg_query.AlterTableCmd, tbl *ast.Table,
 ) error {
-	tbl, err := p.getTable(schemaName, tableName)
-	if err != nil {
-		return err
+	col := findTableColumn(tbl, atCmd.Name)
+	if col == nil {
+		return fmt.Errorf(
+			"column '%s' does not exist in table '%s.%s'",
+			atCmd.Name, tbl.Schema.Name, tbl.Name,
+		)
 	}
 
-	for idx := range tbl.Columns {
-		if tbl.Columns[idx].Name != atCmd.Name {
-			continue
-		}
-
-		switch atCmd.Def != nil {
-		case true:
-			val := "default"
-			tbl.Columns[idx].Default = &val
-		case false:
-			tbl.Columns[idx].Default = nil
-		}
-		break
+	if atCmd.Def != nil {
+		col.Default = new("default")
+		return nil
 	}
 
+	col.Default = nil
 	return nil
 }
 
 // alterTableColumnNullability alters the nullable constraint on a column.
 func (p *PostgresAccumulator) alterTableColumnNullability(
-	colName string, isNullable bool, schemaName string, tableName string,
+	colName string, isNullable bool, tbl *ast.Table,
 ) error {
-	tbl, err := p.getTable(schemaName, tableName)
-	if err != nil {
-		return err
+	col := findTableColumn(tbl, colName)
+	if col == nil {
+		return fmt.Errorf(
+			"column '%s' does not exist in table '%s.%s'",
+			colName, tbl.Schema.Name, tbl.Name,
+		)
 	}
 
-	for idx := range tbl.Columns {
-		if tbl.Columns[idx].Name != colName {
-			continue
-		}
-		tbl.Columns[idx].IsNullable = isNullable
-		break
+	if isNullable && containsColumn(tbl.PrimaryKey, colName) {
+		return fmt.Errorf(
+			"column '%s' is in a primary key of table '%s.%s'",
+			colName, tbl.Schema.Name, tbl.Name,
+		)
 	}
 
+	col.IsNullable = isNullable
 	return nil
 }
 
 // alterTableColumnType alters the data type of an existing column.
 func (p *PostgresAccumulator) alterTableColumnType(
-	atCmd *pg_query.AlterTableCmd, schemaName string, tableName string,
+	atCmd *pg_query.AlterTableCmd, tbl *ast.Table,
 ) error {
 	if atCmd.Def == nil {
 		return nil
-	}
-
-	tbl, err := p.getTable(schemaName, tableName)
-	if err != nil {
-		return err
 	}
 
 	colDefNode, ok := atCmd.Def.Node.(*pg_query.Node_ColumnDef)
@@ -174,43 +193,40 @@ func (p *PostgresAccumulator) alterTableColumnType(
 		return nil
 	}
 
-	colName := colDefNode.ColumnDef.Colname
-	if colName == "" {
-		colName = atCmd.Name
+	colName := cmp.Or(colDefNode.ColumnDef.Colname, atCmd.Name)
+	col := findTableColumn(tbl, colName)
+	if col == nil {
+		return fmt.Errorf(
+			"column '%s' does not exist in table '%s.%s'",
+			colName, tbl.Schema.Name, tbl.Name,
+		)
 	}
 
-	newType := ""
+	var newSchema string
+	var newType string
 	newIsArray := false
 	if colDefNode.ColumnDef.TypeName != nil {
-		newType = extractTypeName(colDefNode.ColumnDef.TypeName)
+		newSchema, newType = extractTypeSchemaAndName(
+			colDefNode.ColumnDef.TypeName,
+		)
 		newIsArray = len(colDefNode.ColumnDef.TypeName.ArrayBounds) > 0
 	}
 
-	for idx := range tbl.Columns {
-		if tbl.Columns[idx].Name != colName {
-			continue
-		}
-		tbl.Columns[idx].Type = newType
-		tbl.Columns[idx].IsArray = newIsArray
-		tbl.Columns[idx].CustomType = ast.CustomNone
-		break
-	}
-
+	col.TypeSchema = newSchema
+	col.Type = newType
+	col.IsArray = newIsArray
+	col.CustomType = ast.CustomNone
+	col.Enum = nil
 	return nil
 }
 
 // alterTableAddConstraint adds a primary key, unique, or foreign key
-// constraint to an existing table.
+// constraint to tbl.
 func (p *PostgresAccumulator) alterTableAddConstraint(
-	atCmd *pg_query.AlterTableCmd, schemaName string, tableName string,
+	atCmd *pg_query.AlterTableCmd, tbl *ast.Table,
 ) error {
 	if atCmd.Def == nil {
 		return nil
-	}
-
-	tbl, err := p.getTable(schemaName, tableName)
-	if err != nil {
-		return err
 	}
 
 	constrNode, ok := atCmd.Def.Node.(*pg_query.Node_Constraint)
@@ -221,15 +237,10 @@ func (p *PostgresAccumulator) alterTableAddConstraint(
 	return p.applyTableConstraint(constrNode.Constraint, tbl)
 }
 
-// alterTableDropConstraint drops a named constraint from an existing table.
+// alterTableDropConstraint drops a named constraint from tbl.
 func (p *PostgresAccumulator) alterTableDropConstraint(
-	atCmd *pg_query.AlterTableCmd, schemaName string, tableName string,
+	atCmd *pg_query.AlterTableCmd, tbl *ast.Table,
 ) error {
-	tbl, err := p.getTable(schemaName, tableName)
-	if err != nil {
-		return err
-	}
-
 	constrName := atCmd.Name
 	if constrName == "" {
 		return nil
@@ -241,38 +252,28 @@ func (p *PostgresAccumulator) alterTableDropConstraint(
 		return nil
 	}
 
-	filteredFKs := make([]*ast.ForeignKey, 0, len(tbl.ForeignKeys))
-	removedFK := false
-	for _, fk := range tbl.ForeignKeys {
-		if fk.Name == constrName {
-			removedFK = true
-			continue
-		}
-		filteredFKs = append(filteredFKs, fk)
-	}
-	tbl.ForeignKeys = filteredFKs
-	if removedFK {
+	prevFKCount := len(tbl.ForeignKeys)
+	tbl.ForeignKeys = slices.DeleteFunc(
+		tbl.ForeignKeys,
+		func(fk *ast.ForeignKey) bool {
+			return fk.Name == constrName
+		},
+	)
+	if len(tbl.ForeignKeys) < prevFKCount {
 		return nil
 	}
 
-	filteredUniques := make(
-		[]*ast.UniqueConstraint, 0, len(tbl.UniqueConstraints),
+	tbl.UniqueConstraints = slices.DeleteFunc(
+		tbl.UniqueConstraints,
+		func(uc *ast.UniqueConstraint) bool {
+			return uc.Name == constrName
+		},
 	)
-	for _, uc := range tbl.UniqueConstraints {
-		if uc.Name == constrName {
-			continue
-		}
-		filteredUniques = append(filteredUniques, uc)
-	}
-	tbl.UniqueConstraints = filteredUniques
 
-	// Untracked constraints (such as CHECK) and DROP CONSTRAINT IF EXISTS
-	// (MissingOk) are safe no-ops when absent from PK/FK/Unique lists.
-	_ = atCmd.MissingOk
 	return nil
 }
 
-// alterEnum appends a new enum value to an existing enum type.
+// alterEnum adds or renames a value on an existing enum type.
 func (p *PostgresAccumulator) alterEnum(n *pg_query.Node_AlterEnumStmt) error {
 	stmt := n.AlterEnumStmt
 	if len(stmt.TypeName) == 0 {
@@ -280,64 +281,143 @@ func (p *PostgresAccumulator) alterEnum(n *pg_query.Node_AlterEnumStmt) error {
 	}
 
 	scName, typeName := extractSchemaAndName(stmt.TypeName)
-	schema, exists := p.mapSchemaNameToSchema[scName]
-	if !exists {
-		return fmt.Errorf("schema '%s' does not exist", scName)
+	schema, err := p.getSchema(scName)
+	if err != nil {
+		return err
 	}
+
 	enum, exists := schema.Enums[typeName]
 	if !exists {
 		return fmt.Errorf("enum '%s.%s' does not exist", scName, typeName)
 	}
 
-	if stmt.NewVal != "" {
-		enum.Values = append(enum.Values, stmt.NewVal)
+	if stmt.OldVal != "" {
+		idx := slices.Index(enum.Values, stmt.OldVal)
+		if idx < 0 {
+			return fmt.Errorf(
+				"enum value '%s' does not exist on '%s.%s'",
+				stmt.OldVal, scName, typeName,
+			)
+		}
+		if stmt.NewVal != stmt.OldVal &&
+			slices.Contains(enum.Values, stmt.NewVal) {
+			return fmt.Errorf(
+				"enum value '%s' already exists on '%s.%s'",
+				stmt.NewVal, scName, typeName,
+			)
+		}
+		enum.Values[idx] = stmt.NewVal
+		return nil
 	}
 
+	if stmt.NewVal == "" {
+		return nil
+	}
+	if slices.Contains(enum.Values, stmt.NewVal) {
+		if stmt.SkipIfNewValExists {
+			return nil
+		}
+		return fmt.Errorf(
+			"enum value '%s' already exists on '%s.%s'",
+			stmt.NewVal, scName, typeName,
+		)
+	}
+
+	if stmt.NewValNeighbor != "" {
+		idx := slices.Index(enum.Values, stmt.NewValNeighbor)
+		if idx < 0 {
+			return fmt.Errorf(
+				"enum value '%s' does not exist on '%s.%s'",
+				stmt.NewValNeighbor, scName, typeName,
+			)
+		}
+		if stmt.NewValIsAfter {
+			idx++
+		}
+		enum.Values = slices.Insert(enum.Values, idx, stmt.NewVal)
+		return nil
+	}
+
+	enum.Values = append(enum.Values, stmt.NewVal)
 	return nil
 }
 
-// alterObjectSchema moves an existing table to a new schema.
+// alterObjectSchema moves an existing table or enum type to a new schema.
 func (p *PostgresAccumulator) alterObjectSchema(
 	n *pg_query.Node_AlterObjectSchemaStmt,
 ) error {
 	stmt := n.AlterObjectSchemaStmt
-	dstName := stmt.Newschema
-	if dstName == "" {
-		dstName = defaultSchemaName
-	}
+	dstName := cmp.Or(stmt.Newschema, defaultSchemaName)
 	dstSchema, err := p.getSchema(dstName)
 	if err != nil {
 		return err
 	}
 
-	if stmt.Relation != nil {
-		srcName := stmt.Relation.Schemaname
-		if srcName == "" {
-			srcName = defaultSchemaName
+	switch stmt.ObjectType {
+	case pg_query.ObjectType_OBJECT_TABLE:
+		if stmt.Relation == nil {
+			return nil
 		}
-		objName := stmt.Relation.Relname
-		srcSchema, errSrc := p.getSchema(srcName)
-		if errSrc != nil {
-			return errSrc
+		return p.moveTableSchema(stmt, dstSchema)
+	case pg_query.ObjectType_OBJECT_TYPE:
+		if stmt.Object == nil {
+			return nil
 		}
+		return p.moveEnumSchema(stmt, dstSchema)
+	default:
+		return nil
+	}
+}
 
-		tbl, exists := srcSchema.Tables[objName]
-		switch exists {
-		case true:
-			_, targetExists := dstSchema.Tables[objName]
-			if targetExists {
-				return fmt.Errorf(
-					"table '%s.%s' already exists", dstName, objName,
-				)
-			}
-			tbl.Schema = dstSchema
-			dstSchema.Tables[objName] = tbl
-			delete(srcSchema.Tables, objName)
-		case false:
-			if !stmt.MissingOk {
-				return fmt.Errorf(
-					"table '%s.%s' does not exist", srcName, objName,
-				)
+// moveTableSchema moves a table to dstSchema and updates referencing FKs.
+func (p *PostgresAccumulator) moveTableSchema(
+	stmt *pg_query.AlterObjectSchemaStmt, dstSchema *ast.Schema,
+) error {
+	srcName := cmp.Or(stmt.Relation.Schemaname, defaultSchemaName)
+	objName := stmt.Relation.Relname
+	srcSchema, err := p.getSchema(srcName)
+	if err != nil {
+		if stmt.MissingOk {
+			return nil
+		}
+		return err
+	}
+
+	tbl, exists := srcSchema.Tables[objName]
+	if !exists {
+		if stmt.MissingOk {
+			return nil
+		}
+		return fmt.Errorf("table '%s.%s' does not exist", srcName, objName)
+	}
+
+	if srcSchema == dstSchema {
+		return nil
+	}
+
+	_, targetExists := dstSchema.Tables[objName]
+	if targetExists {
+		return fmt.Errorf(
+			"table '%s.%s' already exists", dstSchema.Name, objName,
+		)
+	}
+
+	tbl.Schema = dstSchema
+	dstSchema.Tables[objName] = tbl
+	delete(srcSchema.Tables, objName)
+
+	for _, sc := range p.mapSchemaNameToSchema {
+		for _, other := range sc.Tables {
+			for _, fk := range other.ForeignKeys {
+				if fk.RefTable == tbl {
+					fk.RefSchema = dstSchema
+					continue
+				}
+				if fk.RefTable != nil && fk.RefTable.Name == objName &&
+					fk.RefSchema != nil && fk.RefSchema.Name == srcName {
+					fk.RefTable = tbl
+					fk.RefSchema = dstSchema
+				}
 			}
 		}
 	}
@@ -345,54 +425,82 @@ func (p *PostgresAccumulator) alterObjectSchema(
 	return nil
 }
 
-// resolveForeignKeyTarget retrieves or creates target schema/table for FKs.
+// moveEnumSchema moves an enum type to dstSchema and updates column type refs.
+func (p *PostgresAccumulator) moveEnumSchema(
+	stmt *pg_query.AlterObjectSchemaStmt, dstSchema *ast.Schema,
+) error {
+	srcName, enumName := splitSchemaAndName(pgQueryObjectToStrings(stmt.Object))
+	srcSchema, err := p.getSchema(srcName)
+	if err != nil {
+		if stmt.MissingOk {
+			return nil
+		}
+		return err
+	}
+
+	enum, exists := srcSchema.Enums[enumName]
+	if !exists {
+		if stmt.MissingOk {
+			return nil
+		}
+		return fmt.Errorf("enum '%s.%s' does not exist", srcName, enumName)
+	}
+
+	if srcSchema == dstSchema {
+		return nil
+	}
+
+	_, targetExists := dstSchema.Enums[enumName]
+	if targetExists {
+		return fmt.Errorf(
+			"enum '%s.%s' already exists", dstSchema.Name, enumName,
+		)
+	}
+
+	enum.Schema = dstSchema
+	dstSchema.Enums[enumName] = enum
+	delete(srcSchema.Enums, enumName)
+
+	for _, sc := range p.mapSchemaNameToSchema {
+		_, shadowed := sc.Enums[enumName]
+		for _, tbl := range sc.Tables {
+			for _, col := range tbl.Columns {
+				if col.Type != enumName {
+					continue
+				}
+				if col.TypeSchema == srcName ||
+					(col.TypeSchema == "" && sc.Name == srcName) ||
+					(col.TypeSchema == "" && srcName == defaultSchemaName &&
+						!shadowed) {
+					col.TypeSchema = dstSchema.Name
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// resolveForeignKeyTarget retrieves the target schema and table for an FK,
+// returning an unattached stub reference when the target is not yet defined.
 func (p *PostgresAccumulator) resolveForeignKeyTarget(
 	pktable *pg_query.RangeVar,
 ) (*ast.Schema, *ast.Table) {
-	refScName := pktable.Schemaname
-	if refScName == "" {
-		refScName = defaultSchemaName
-	}
+	refScName := cmp.Or(pktable.Schemaname, defaultSchemaName)
+	refTblName := pktable.Relname
 
 	refSc, exists := p.mapSchemaNameToSchema[refScName]
 	if !exists {
-		refSc = &ast.Schema{
-			Name:   refScName,
-			Enums:  make(map[string]*ast.Enum),
-			Tables: make(map[string]*ast.Table),
-		}
-		p.mapSchemaNameToSchema[refScName] = refSc
+		stubSc := &ast.Schema{Name: refScName}
+		return stubSc, &ast.Table{Name: refTblName, Schema: stubSc}
 	}
 
-	refTblName := pktable.Relname
 	refTbl, existsTbl := refSc.Tables[refTblName]
 	if !existsTbl {
-		refTbl = &ast.Table{
-			Name:   refTblName,
-			Schema: refSc,
-		}
-		refSc.Tables[refTblName] = refTbl
+		return refSc, &ast.Table{Name: refTblName, Schema: refSc}
 	}
 
 	return refSc, refTbl
-}
-
-// appendForeignKeyReferences populates referenced column pointers on an FK.
-func appendForeignKeyReferences(fk *ast.ForeignKey, pkAttrs []*pg_query.Node) {
-	for _, pkNode := range pkAttrs {
-		refColName := pgQueryNodeToString(pkNode)
-		var refColPtr *ast.Column
-		if fk.RefTable != nil {
-			refColPtr = findTableColumn(fk.RefTable, refColName)
-			if refColPtr == nil {
-				refColPtr = &ast.Column{Name: refColName}
-				fk.RefTable.Columns = append(fk.RefTable.Columns, refColPtr)
-			}
-		} else {
-			refColPtr = &ast.Column{Name: refColName}
-		}
-		fk.RefColumns = append(fk.RefColumns, refColPtr)
-	}
 }
 
 // applyColumnConstraint applies an inline column constraint to column/table.
@@ -401,12 +509,15 @@ func (p *PostgresAccumulator) applyColumnConstraint(
 ) error {
 	switch c.Contype {
 	case pg_query.ConstrType_CONSTR_PRIMARY:
-		table.PrimaryKey = append(table.PrimaryKey, col)
-		pkName := c.Conname
-		if pkName == "" {
-			pkName = table.Name + "_pkey"
+		if len(table.PrimaryKey) > 0 {
+			return fmt.Errorf(
+				"multiple primary keys for table '%s.%s'",
+				table.Schema.Name, table.Name,
+			)
 		}
-		table.PrimaryKeyName = pkName
+		col.IsNullable = false
+		table.PrimaryKey = append(table.PrimaryKey, col)
+		table.PrimaryKeyName = cmp.Or(c.Conname, table.Name+"_pkey")
 
 	case pg_query.ConstrType_CONSTR_NOTNULL:
 		col.IsNullable = false
@@ -415,8 +526,7 @@ func (p *PostgresAccumulator) applyColumnConstraint(
 		col.IsNullable = true
 
 	case pg_query.ConstrType_CONSTR_DEFAULT:
-		val := "default"
-		col.Default = &val
+		col.Default = new("default")
 
 	case pg_query.ConstrType_CONSTR_UNIQUE:
 		name := c.Conname
@@ -434,7 +544,7 @@ func (p *PostgresAccumulator) applyColumnConstraint(
 	case pg_query.ConstrType_CONSTR_FOREIGN:
 		fk := ast.ForeignKey{
 			Name:      c.Conname,
-			FkColumns: []*ast.Column{col},
+			FKColumns: []*ast.Column{col},
 		}
 		if fk.Name == "" {
 			fk.Name = defaultConstraintName(
@@ -457,13 +567,26 @@ func (p *PostgresAccumulator) applyTableConstraint(
 ) error {
 	switch c.Contype {
 	case pg_query.ConstrType_CONSTR_PRIMARY:
-		cols := resolveTableColumns(table, c.Keys)
-		table.PrimaryKey = append(table.PrimaryKey, cols...)
-		pkName := c.Conname
-		if pkName == "" {
-			pkName = table.Name + "_pkey"
+		if len(table.PrimaryKey) > 0 {
+			return fmt.Errorf(
+				"multiple primary keys for table '%s.%s'",
+				table.Schema.Name, table.Name,
+			)
 		}
-		table.PrimaryKeyName = pkName
+		cols := resolveTableColumns(table, c.Keys)
+		if len(cols) == 0 && c.Indexname != "" {
+			for _, uc := range table.UniqueConstraints {
+				if uc.Name == c.Indexname {
+					cols = uc.Columns
+					break
+				}
+			}
+		}
+		for _, col := range cols {
+			col.IsNullable = false
+		}
+		table.PrimaryKey = append(table.PrimaryKey, cols...)
+		table.PrimaryKeyName = cmp.Or(c.Conname, table.Name+"_pkey")
 
 	case pg_query.ConstrType_CONSTR_UNIQUE:
 		cols := resolveTableColumns(table, c.Keys)
@@ -505,11 +628,11 @@ func (p *PostgresAccumulator) applyTableConstraint(
 			if colPtr == nil {
 				colPtr = &ast.Column{Name: colName}
 			}
-			fk.FkColumns = append(fk.FkColumns, colPtr)
+			fk.FKColumns = append(fk.FKColumns, colPtr)
 		}
 		if fk.Name == "" {
 			fk.Name = defaultConstraintName(
-				table.Name, fk.FkColumnNames(), "fkey",
+				table.Name, fk.FKColumnNames(), "fkey",
 			)
 		}
 		appendForeignKeyReferences(&fk, c.PkAttrs)
@@ -517,6 +640,21 @@ func (p *PostgresAccumulator) applyTableConstraint(
 	}
 
 	return nil
+}
+
+// appendForeignKeyReferences populates referenced column pointers on an FK.
+func appendForeignKeyReferences(fk *ast.ForeignKey, pkAttrs []*pg_query.Node) {
+	for _, pkNode := range pkAttrs {
+		refColName := pgQueryNodeToString(pkNode)
+		var refColPtr *ast.Column
+		if fk.RefTable != nil {
+			refColPtr = findTableColumn(fk.RefTable, refColName)
+		}
+		if refColPtr == nil {
+			refColPtr = &ast.Column{Name: refColName}
+		}
+		fk.RefColumns = append(fk.RefColumns, refColPtr)
+	}
 }
 
 // defaultConstraintName builds a PostgreSQL default constraint name.
@@ -556,10 +694,7 @@ func resolveTableColumns(
 
 // containsColumn reports whether cols includes a column named colName.
 func containsColumn(cols []*ast.Column, colName string) bool {
-	for _, col := range cols {
-		if col != nil && col.Name == colName {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(cols, func(col *ast.Column) bool {
+		return col != nil && col.Name == colName
+	})
 }

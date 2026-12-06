@@ -3,7 +3,7 @@ package fs
 import (
 	"fmt"
 	"io/fs"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -15,14 +15,9 @@ const sqlSuffix = ".sql"
 func ReadSQLFiles(fSys fs.FS) (string, error) {
 	var sqlFiles []string
 	err := fs.WalkDir(
-		fSys,
-		".",
-		func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return fmt.Errorf(
-					"failed walking sql directory -> %w",
-					walkErr,
-				)
+		fSys, ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
 			if d.IsDir() {
 				return nil
@@ -38,20 +33,19 @@ func ReadSQLFiles(fSys fs.FS) (string, error) {
 		},
 	)
 	if err != nil {
-		return "", fmt.Errorf("failed walking sql directory -> %w", err)
+		return "", fmt.Errorf("failed to walk sql directory -> %w", err)
 	}
 
-	sort.Strings(sqlFiles)
+	slices.Sort(sqlFiles)
 
 	var sb strings.Builder
 	for _, f := range sqlFiles {
-		var bytes []byte
-		bytes, err = fs.ReadFile(fSys, f)
+		data, err := fs.ReadFile(fSys, f)
 		if err != nil {
-			return "", fmt.Errorf("failed reading sql file -> %w", err)
+			return "", fmt.Errorf("failed to read sql file %q -> %w", f, err)
 		}
-		sb.Write(bytes)
-		sb.WriteString("\n")
+		sb.Write(data)
+		sb.WriteByte('\n')
 	}
 
 	return sb.String(), nil

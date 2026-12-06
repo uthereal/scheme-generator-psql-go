@@ -15,10 +15,12 @@ var Hydrate = struct {
 			columns []string,
 		) []any {
 			pointers := make([]any, len(columns))
+			{{- if and $tbl.Columns $tbl.Schema }}
+			tbl := Schema.{{ $tbl.Schema.ToGoPascalName }}.{{ $tName }}
 			for i, col := range columns {
 				switch col {
 				{{- range $tbl.Columns }}
-					case Schema.{{ $tbl.Schema.ToGoPascalName }}.{{ $tName }}.{{ .ToGoPascalName }}.ColumnName():
+					case tbl.{{ .ToGoPascalName }}.ColumnName():
 						pointers[i] = &model.{{ .ToGoPascalName }}
 				{{- end }}
 				default:
@@ -26,6 +28,12 @@ var Hydrate = struct {
 					pointers[i] = &discard
 				}
 			}
+			{{- else }}
+			for i := range columns {
+				var discard any
+				pointers[i] = &discard
+			}
+			{{- end }}
 			return pointers
 		},
 	{{- end }}

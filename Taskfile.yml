@@ -9,6 +9,7 @@ vars:
 tasks:
   test:
     desc: Run all unit and integration tests with the race detector
+    deps: [generate]
     method: checksum
     sources:
       - "**/*.go"
@@ -18,10 +19,11 @@ tasks:
       - go.sum
       - "{{.GO_BIN}}"
     cmds:
-      - go test -race -v ./...
+      - go test -count=1 -race -v ./...
 
   vet:
     desc: Run go vet across all packages
+    deps: [generate]
     method: checksum
     sources:
       - "**/*.go"
@@ -41,6 +43,11 @@ tasks:
       - "{{.GOFMT_BIN}}"
     cmds:
       - gofmt -w .
+
+  generate:
+    desc: Regenerate example Go code from example/migrations
+    cmds:
+      - go run ./cmd -dir ./example/migrations -package generated -output ./example/generated
 
   default:
     method: checksum

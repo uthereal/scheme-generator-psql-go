@@ -11,90 +11,194 @@ import (
 	"github.com/uthereal/scheme-generator-psql-go/internal/ast"
 )
 
-func TestEmitter_RenderTemplate(t *testing.T) {
-	tempDir := t.TempDir()
-	e := NewEmitter(tempDir, "testpkg")
+func TestEmitter_renderTemplate(t *testing.T) {
+	t.Parallel()
 
-	t.Run("render enum template successfully", func(t *testing.T) {
-		targetPath := filepath.Join(tempDir, "enum.go")
-		data := struct {
-			PackageName string
-			Schemas     []*ast.Schema
-		}{
-			PackageName: "testpkg",
-			Schemas: []*ast.Schema{
-				{
-					Name: "public",
-					Enums: map[string]*ast.Enum{
-						"status": {
-							Name:   "status",
-							Values: []string{"active", "inactive"},
-						},
-					},
-				},
+	sc := &ast.Schema{
+		Name:   "public",
+		Tables: make(map[string]*ast.Table),
+		Enums:  make(map[string]*ast.Enum),
+	}
+	sc.Enums["role"] = &ast.Enum{
+		Name:   "role",
+		Schema: sc,
+		Values: []string{"admin", "member"},
+	}
+	idCol := &ast.Column{Name: "id", Type: "int4"}
+	nameCol := &ast.Column{Name: "name", Type: "text"}
+	tbl := &ast.Table{
+		Name:       "users",
+		Schema:     sc,
+		Columns:    []*ast.Column{idCol, nameCol},
+		PrimaryKey: []*ast.Column{idCol},
+	}
+	sc.Tables["users"] = tbl
+
+	tablePayload := tablesTemplateData{
+		PackageName:  "testpkg",
+		Tables:       []*ast.Table{tbl},
+		HasRelations: false,
+	}
+	schemaPayload := schemasTemplateData{
+		PackageName: "testpkg",
+		Schemas:     []*ast.Schema{sc},
+	}
+
+	tests := []struct {
+		name     string
+		tmplFile string
+		outFile  string
+		data     any
+		want     []string
+		notWant  []string
+	}{
+		{
+			name:     "enum template",
+			tmplFile: enumTemplateFile,
+			outFile:  "enums.go",
+			data:     schemaPayload,
+			want: []string{
+				"type PublicRole string",
+				`const PublicRoleAdmin PublicRole = "admin"`,
 			},
-		}
-
-		err := e.renderTemplate(enumTemplateFile, data, targetPath)
-		require.NoError(t, err)
-
-		content, err := os.ReadFile(targetPath)
-		require.NoError(t, err)
-
-		src := string(content)
-		assert.Contains(t, src, "package testpkg")
-		assert.Contains(t, src, "type Status string")
-		assert.Contains(t, src, "StatusActive")
-		assert.Contains(t, src, `"active"`)
-		assert.Contains(t, src, "StatusInactive")
-		assert.Contains(t, src, `"inactive"`)
-	})
-
-	t.Run("render model template successfully", func(t *testing.T) {
-		targetPath := filepath.Join(tempDir, "model.go")
-		pubSchema := &ast.Schema{Name: "public"}
-		data := struct {
-			PackageName string
-			Tables      []*ast.Table
-		}{
-			PackageName: "testpkg",
-			Tables: []*ast.Table{
-				{
-					Schema: pubSchema,
-					Name:   "users",
-					Columns: []*ast.Column{
-						{
-							Name: "id",
-							Type: "integer",
-						},
-						{
-							Name: "name",
-							Type: "text",
-						},
-					},
-				},
+		},
+		{
+			name:     "model template prunes unused imports",
+			tmplFile: modelTemplateFile,
+			outFile:  "models.go",
+			data:     tablePayload,
+			want: []string{
+				"type PublicUser struct", "ID   int32", "Name string",
 			},
-		}
+			notWant: []string{`"time"`, `"net"`, `"github.com/google/uuid"`},
+		},
+		{
+			name:     "mutator template",
+			tmplFile: mutatorTemplateFile,
+			outFile:  "mutator.go",
+			data:     tablePayload,
+			want: []string{
+				"type PublicUserMutator struct", "contract.Set[int32]",
+			},
+		},
+		{
+			name:     "schema template",
+			tmplFile: schemaTemplateFile,
+			outFile:  "schema.go",
+			data:     schemaPayload,
+			want: []string{
+				"type schemaNamespacePublic struct",
+				"type schemaTablePublicUser struct",
+			},
+		},
+		{
+			name:     "table template",
+			tmplFile: tableTemplateFile,
+			outFile:  "table.go",
+			data:     schemaPayload,
+			want:     []string{`SchemaName: "public"`, `TableName:  "users"`},
+		},
+		{
+			name:     "hydrate template",
+			tmplFile: hydrateTemplateFile,
+			outFile:  "hydrate.go",
+			data:     tablePayload,
+			want: []string{
+				"var Hydrate = struct", "tbl := Schema.Public.User",
+			},
+		},
+		{
+			name:     "dehydrate template",
+			tmplFile: dehydrateTemplateFile,
+			outFile:  "dehydrate.go",
+			data:     tablePayload,
+			want:     []string{"var Dehydrate = struct", "mutator.ID.IsSet"},
+		},
+		{
+			name:     "query template returns builder directly",
+			tmplFile: queryTemplateFile,
+			outFile:  "query.go",
+			data:     tablePayload,
+			want: []string{
+				"func NewPublicUserQuery(", "return orm.NewQueryBuilder[",
+			},
+		},
+		{
+			name:     "relations template without relations omits init",
+			tmplFile: relationTemplateFile,
+			outFile:  "relations.go",
+			data:     tablePayload,
+			want:     []string{"package testpkg"},
+			notWant:  []string{"func init()"},
+		},
+	}
 
-		err := e.renderTemplate(modelTemplateFile, data, targetPath)
-		require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		content, err := os.ReadFile(targetPath)
-		require.NoError(t, err)
+			outDir := t.TempDir()
+			target := filepath.Join(outDir, tt.outFile)
+			em := NewEmitter(outDir, "testpkg")
+			err := em.renderTemplate(tt.tmplFile, tt.data, target)
+			require.NoError(t, err)
 
-		src := string(content)
-		assert.Contains(t, src, "package testpkg")
-		assert.Contains(t, src, "type PublicUser struct {")
-		assert.Contains(t, src, "ID")
-		assert.Contains(t, src, "int32")
-		assert.Contains(t, src, "Name")
-		assert.Contains(t, src, "string")
-		assert.NotContains(t, src, "`")
-	})
+			raw, err := os.ReadFile(target)
+			require.NoError(t, err)
+			content := string(raw)
+			for _, w := range tt.want {
+				assert.Contains(t, content, w)
+			}
+			for _, nw := range tt.notWant {
+				assert.NotContains(t, content, nw)
+			}
+		})
+	}
 
-	t.Run("render template with invalid template file fails", func(t *testing.T) {
-		targetPath := filepath.Join(tempDir, "invalid.go")
-		err := e.renderTemplate("non_existent.tmpl", nil, targetPath)
-		assert.Error(t, err)
-	})
+	errTests := []struct {
+		name        string
+		tmplFile    string
+		data        any
+		target      func(t *testing.T) string
+		errContains string
+	}{
+		{
+			name:     "nonexistent template",
+			tmplFile: "does_not_exist.go.tmpl",
+			data:     nil,
+			target: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), "x.go")
+			},
+			errContains: "failed to execute template",
+		},
+		{
+			name:     "invalid go package fails formatting",
+			tmplFile: enumTemplateFile,
+			data:     schemasTemplateData{PackageName: "123 bad"},
+			target: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), "x.go")
+			},
+			errContains: "failed to format generated",
+		},
+		{
+			name:     "unwritable target path fails write",
+			tmplFile: enumTemplateFile,
+			data:     schemaPayload,
+			target: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), "missing", "enums.go")
+			},
+			errContains: "failed to write generated",
+		},
+	}
+
+	for _, tt := range errTests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			em := NewEmitter(t.TempDir(), "testpkg")
+			err := em.renderTemplate(tt.tmplFile, tt.data, tt.target(t))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.errContains)
+		})
+	}
 }

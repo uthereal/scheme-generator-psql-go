@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
-	"go/format"
 	"io/fs"
 	"os"
 	"text/template"
@@ -12,77 +11,71 @@ import (
 	"golang.org/x/tools/imports"
 )
 
-// templateFolder specifies template directory in the embedded filesystem.
-const templateFolder = "template"
-
-// dehydrateTemplateFile is template filename for generating dehydration logic.
+// dehydrateTemplateFile is the template filename for dehydration logic.
 const dehydrateTemplateFile = "dehydrate.go.tmpl"
 
-// enumTemplateFile is template filename for generating enum definitions.
+// enumTemplateFile is the template filename for enum definitions.
 const enumTemplateFile = "enum.go.tmpl"
 
-// hydrateTemplateFile is template filename for generating hydration logic.
+// hydrateTemplateFile is the template filename for hydration logic.
 const hydrateTemplateFile = "hydrate.go.tmpl"
 
-// modelTemplateFile is template filename for generating model structs.
+// modelTemplateFile is the template filename for model structs.
 const modelTemplateFile = "model.go.tmpl"
 
-// mutatorTemplateFile is template filename for generating mutator methods.
+// mutatorTemplateFile is the template filename for mutator structs.
 const mutatorTemplateFile = "mutator.go.tmpl"
 
-// queryTemplateFile is template filename for generating query builders.
+// queryTemplateFile is the template filename for query builders.
 const queryTemplateFile = "query.go.tmpl"
 
-// relationTemplateFile is template filename for generating relations.
+// relationTemplateFile is the template filename for relation bindings.
 const relationTemplateFile = "relations.go.tmpl"
 
-// schemaTemplateFile is template filename for generating schema definitions.
+// schemaTemplateFile is the template filename for schema definitions.
 const schemaTemplateFile = "schema.go.tmpl"
 
-// tableTemplateFile is template filename for generating table mappings.
+// tableTemplateFile is the template filename for table mappings.
 const tableTemplateFile = "table.go.tmpl"
 
 // outFileUnixPermission defines default file permissions for generated files.
-const outFileUnixPermission fs.FileMode = 0644
+const outFileUnixPermission fs.FileMode = 0o644
 
-// templateFS embeds template directory containing code generation templates.
+// templateFS embeds the template directory containing codegen templates.
 //
 //go:embed template/*.tmpl
 var templateFS embed.FS
 
-// renderTemplate parses, executes, formats, and writes a template.
-func (e *Emitter) renderTemplate(
-	tmplFile string,
-	data any,
-	targetPath string,
-) error {
-	tmplPath := templateFolder + "/" + tmplFile
-	tmpl, err := template.New(tmplFile).ParseFS(templateFS, tmplPath)
-	if err != nil {
-		return fmt.Errorf(
-			"failed to parse template '%s' -> %w",
-			tmplFile,
-			err,
-		)
-	}
+// parsedTemplates holds all pre-parsed code generation templates.
+var parsedTemplates = template.Must(
+	template.ParseFS(templateFS, "template/*.tmpl"),
+)
 
+// renderTemplate executes, formats, and writes a pre-parsed template.
+func (e *Emitter) renderTemplate(
+	tmplFile string, data any, targetPath string,
+) error {
 	var buf bytes.Buffer
-	err = tmpl.Execute(&buf, data)
+	err := parsedTemplates.ExecuteTemplate(&buf, tmplFile, data)
 	if err != nil {
 		return fmt.Errorf(
-			"failed to execute template '%s' -> %w",
-			tmplFile,
-			err,
+			"failed to execute template '%s' -> %w", tmplFile, err,
 		)
 	}
 
 	formatted, err := imports.Process(targetPath, buf.Bytes(), nil)
 	if err != nil {
-		formatted, err = format.Source(buf.Bytes())
-		if err != nil {
-			formatted = buf.Bytes()
-		}
+		return fmt.Errorf(
+			"failed to format generated '%s' -> %w", tmplFile, err,
+		)
 	}
 
-	return os.WriteFile(targetPath, formatted, outFileUnixPermission)
+	err = os.WriteFile(targetPath, formatted, outFileUnixPermission)
+	if err != nil {
+		return fmt.Errorf(
+			"failed to write generated '%s' -> %w", targetPath, err,
+		)
+	}
+
+	return nil
 }

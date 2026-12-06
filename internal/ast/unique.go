@@ -1,7 +1,6 @@
 package ast
 
-// UniqueConstraint represents an intermediate unique constraint state.
-// It now references columns directly.
+// UniqueConstraint represents a unique constraint on one or more columns.
 type UniqueConstraint struct {
 	Name    string
 	Columns []*Column

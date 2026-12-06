@@ -29,10 +29,19 @@ jobs:
       - name: Generate example code
         run: go run ./cmd -dir ./example/migrations -package generated -output ./example/generated
 
-      - name: Vet and test
+      - name: Format, vet, and test
         run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
           go vet ./...
-          go test -race ./...
+          go test -count=1 -race ./...
+
+      - name: Vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: Build release binaries
         env:

@@ -8,111 +8,110 @@ import (
 	"github.com/uthereal/scheme-generator-psql-go/internal/ast"
 )
 
-func TestRelation_Subtypes(t *testing.T) {
-	childSchema := &ast.Schema{Name: "auth"}
-	childTable := &ast.Table{
-		Name:   "users",
-		Schema: childSchema,
-		Columns: []*ast.Column{
-			{Name: "id", Type: "uuid"},
-			{Name: "username", Type: "text"},
+func TestRelationBelongsTo_ToQueryRelationType(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		rel  ast.RelationBelongsTo
+		want string
+	}{
+		{
+			name: "formats belongs to relation type",
+			rel: ast.RelationBelongsTo{
+				ParentModel:  "Post",
+				ChildModel:   "AuthUser",
+				ChildMutator: "AuthUserMutator",
+			},
+			want: "relation.BelongsTo[\n\t\t\t\tPost,\n\t\t\t\tAuthUser,\n\t\t\t\tAuthUserMutator,\n\t\t\t]",
 		},
 	}
 
-	fkCol := &ast.Column{Name: "user_id", Type: "uuid"}
-	localCol := &ast.Column{Name: "id", Type: "uuid"}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("belongs to", func(t *testing.T) {
-		rel := ast.RelationBelongsTo{
-			Name:           "User",
-			FieldName:      "User",
-			ParentModel:    "Post",
-			ChildModel:     "AuthUser",
-			ChildMutator:   "AuthUserMutator",
-			ChildTable:     childTable,
-			ForeignKeyCols: []*ast.Column{fkCol},
-			LocalKeyCols:   []*ast.Column{localCol},
-		}
+			assert.Equal(t, tt.want, tt.rel.ToQueryRelationType())
+		})
+	}
+}
 
-		expected := "relation.BelongsTo[\n\t\t\t\tPost,\n\t\t\t\tAuthUser," +
-			"\n\t\t\t\tAuthUserMutator,\n\t\t\t]"
-		assert.Equal(
-			t,
-			expected,
-			rel.ToQueryRelationType(),
-		)
-		assert.Equal(t, []*ast.Column{fkCol}, rel.ForeignKeyCols)
-		assert.Equal(t, []*ast.Column{localCol}, rel.LocalKeyCols)
-	})
+func TestRelationHasOne_ToQueryRelationType(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		rel  ast.RelationHasOne
+		want string
+	}{
+		{
+			name: "formats has one relation type",
+			rel: ast.RelationHasOne{
+				ParentModel:  "User",
+				ChildModel:   "AuthProfile",
+				ChildMutator: "AuthProfileMutator",
+			},
+			want: "relation.HasOne[\n\t\t\t\tUser,\n\t\t\t\tAuthProfile,\n\t\t\t\tAuthProfileMutator,\n\t\t\t]",
+		},
+	}
 
-	t.Run("has one", func(t *testing.T) {
-		rel := ast.RelationHasOne{
-			Name:           "Profile",
-			FieldName:      "Profile",
-			ParentModel:    "User",
-			ChildModel:     "AuthProfile",
-			ChildMutator:   "AuthProfileMutator",
-			ChildTable:     childTable,
-			ForeignKeyCols: []*ast.Column{fkCol},
-			LocalKeyCols:   []*ast.Column{localCol},
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		expected := "relation.HasOne[\n\t\t\t\tUser,\n\t\t\t\tAuthProfile," +
-			"\n\t\t\t\tAuthProfileMutator,\n\t\t\t]"
-		assert.Equal(
-			t,
-			expected,
-			rel.ToQueryRelationType(),
-		)
-		assert.Equal(t, []*ast.Column{fkCol}, rel.ForeignKeyCols)
-		assert.Equal(t, []*ast.Column{localCol}, rel.LocalKeyCols)
-	})
+			assert.Equal(t, tt.want, tt.rel.ToQueryRelationType())
+		})
+	}
+}
 
-	t.Run("has many", func(t *testing.T) {
-		rel := ast.RelationHasMany{
-			Name:           "Users",
-			FieldName:      "Users",
-			ParentModel:    "Tenant",
-			ChildModel:     "AuthUser",
-			ChildMutator:   "AuthUserMutator",
-			ChildTable:     childTable,
-			ForeignKeyCols: []*ast.Column{fkCol},
-			LocalKeyCols:   []*ast.Column{localCol},
-		}
+func TestRelationHasMany_ToQueryRelationType(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		rel  ast.RelationHasMany
+		want string
+	}{
+		{
+			name: "formats has many relation type",
+			rel: ast.RelationHasMany{
+				ParentModel:  "Tenant",
+				ChildModel:   "AuthUser",
+				ChildMutator: "AuthUserMutator",
+			},
+			want: "relation.HasMany[\n\t\t\t\tTenant,\n\t\t\t\tAuthUser,\n\t\t\t\tAuthUserMutator,\n\t\t\t]",
+		},
+	}
 
-		expected := "relation.HasMany[\n\t\t\t\tTenant,\n\t\t\t\tAuthUser," +
-			"\n\t\t\t\tAuthUserMutator,\n\t\t\t]"
-		assert.Equal(
-			t,
-			expected,
-			rel.ToQueryRelationType(),
-		)
-		assert.Equal(t, []*ast.Column{fkCol}, rel.ForeignKeyCols)
-		assert.Equal(t, []*ast.Column{localCol}, rel.LocalKeyCols)
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("belongs to many", func(t *testing.T) {
-		rel := ast.RelationBelongsToMany{
-			Name:         "Users",
-			FieldName:    "Users",
-			ParentModel:  "Group",
-			ChildModel:   "AuthUser",
-			ChildMutator: "AuthUserMutator",
-			ChildTable:   childTable,
-			JoinTable:    "user_groups",
-			JoinTableFK1: "group_id",
-			JoinTableFK2: "user_id",
-		}
+			assert.Equal(t, tt.want, tt.rel.ToQueryRelationType())
+		})
+	}
+}
 
-		expected := "relation.BelongsToMany[\n\t\t\t\tGroup,\n\t\t\t\tAuthUser," +
-			"\n\t\t\t\tAuthUserMutator,\n\t\t\t]"
-		assert.Equal(
-			t,
-			expected,
-			rel.ToQueryRelationType(),
-		)
-		assert.Equal(t, "user_groups", rel.JoinTable)
-		assert.Equal(t, "group_id", rel.JoinTableFK1)
-		assert.Equal(t, "user_id", rel.JoinTableFK2)
-	})
+func TestRelationBelongsToMany_ToQueryRelationType(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		rel  ast.RelationBelongsToMany
+		want string
+	}{
+		{
+			name: "formats belongs to many relation type",
+			rel: ast.RelationBelongsToMany{
+				ParentModel:  "Group",
+				ChildModel:   "AuthUser",
+				ChildMutator: "AuthUserMutator",
+			},
+			want: "relation.BelongsToMany[\n\t\t\t\tGroup,\n\t\t\t\tAuthUser,\n\t\t\t\tAuthUserMutator,\n\t\t\t]",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.rel.ToQueryRelationType())
+		})
+	}
 }

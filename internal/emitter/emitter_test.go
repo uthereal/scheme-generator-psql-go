@@ -1,4 +1,4 @@
-package emitter
+package emitter_test
 
 import (
 	"os"
@@ -9,213 +9,189 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/uthereal/scheme-generator-psql-go/internal/ast"
+	"github.com/uthereal/scheme-generator-psql-go/internal/emitter"
 )
 
-func TestNewEmitter(t *testing.T) {
-	outDir := "/tmp/output"
-	pkgName := "samplepkg"
-	em := NewEmitter(outDir, pkgName)
-
-	require.NotNil(t, em)
-	assert.Equal(t, outDir, em.OutputDir)
-	assert.Equal(t, pkgName, em.PackageName)
-}
-
 func TestEmitter_EmitSchemas(t *testing.T) {
-	t.Run("successfully emits all files for schemas with enums", func(
-		t *testing.T,
-	) {
-		tempDir := t.TempDir()
-		outDir := filepath.Join(tempDir, "generated")
-		em := NewEmitter(outDir, "testpkg")
+	t.Parallel()
 
-		pubSchema := &ast.Schema{
-			Name: "public",
-			Enums: map[string]*ast.Enum{
-				"status": {
-					Name:   "status",
-					Values: []string{"active", "inactive"},
-				},
-			},
-			Tables: map[string]*ast.Table{
-				"users": {
-					Name: "users",
-					Columns: []*ast.Column{
-						{
-							Name: "id",
-							Type: "bigint",
-						},
-						{
-							Name: "name",
-							Type: "text",
-						},
-					},
-				},
-			},
-		}
-		pubSchema.Tables["users"].Schema = pubSchema
+	baseFiles := []string{
+		"dehydrate.go", "hydrate.go", "models.go", "mutator.go",
+		"query.go", "relations.go", "schema.go", "table.go",
+	}
 
-		err := em.EmitSchemas([]*ast.Schema{pubSchema})
-		require.NoError(t, err)
+	tests := []struct {
+		name    string
+		schemas func(t *testing.T) []*ast.Schema
+		files   []string
+		verify  func(t *testing.T, outDir string)
+	}{
+		{
+			name:    "full schema with enums and relations",
+			schemas: newFixtureSchemas,
+			files:   append([]string{"enums.go"}, baseFiles...),
+			verify: func(t *testing.T, outDir string) {
+				enums := assertValidGoFile(t, filepath.Join(outDir, "enums.go"))
+				assert.Contains(t, enums, "type PublicStatus string")
+				assert.Contains(t, enums, `PublicStatusActive`)
 
-		files := []string{
-			"models.go",
-			"mutator.go",
-			"schema.go",
-			"table.go",
-			"hydrate.go",
-			"dehydrate.go",
-			"relations.go",
-			"query.go",
-			"enums.go",
-		}
-		for _, f := range files {
-			p := filepath.Join(outDir, f)
-			assert.FileExists(t, p)
-		}
-	})
+				rels := assertValidGoFile(
+					t, filepath.Join(outDir, "relations.go"),
+				)
+				assert.Contains(t, rels, "func init()")
+				assert.Contains(t, rels, "Schema.Public.Post.User")
 
-	t.Run("does not emit enums.go when no enums present", func(
-		t *testing.T,
-	) {
-		tempDir := t.TempDir()
-		outDir := filepath.Join(tempDir, "no_enums")
-		em := NewEmitter(outDir, "testpkg")
-
-		pubSchema := &ast.Schema{
-			Name:  "public",
-			Enums: make(map[string]*ast.Enum),
-			Tables: map[string]*ast.Table{
-				"items": {
-					Name: "items",
-					Columns: []*ast.Column{
-						{
-							Name: "id",
-							Type: "integer",
-						},
-					},
-				},
-			},
-		}
-		pubSchema.Tables["items"].Schema = pubSchema
-
-		err := em.EmitSchemas([]*ast.Schema{pubSchema})
-		require.NoError(t, err)
-
-		enumsPath := filepath.Join(outDir, "enums.go")
-		assert.NoFileExists(t, enumsPath)
-		assert.FileExists(t, filepath.Join(outDir, "models.go"))
-	})
-
-	t.Run("returns error when target directory cannot be created", func(
-		t *testing.T,
-	) {
-		tempDir := t.TempDir()
-		filePath := filepath.Join(tempDir, "regular_file")
-		err := os.WriteFile(filePath, []byte("data"), 0644)
-		require.NoError(t, err)
-
-		// Using regular file as directory path causes MkdirAll to fail
-		invalidDir := filepath.Join(filePath, "subfolder")
-		em := NewEmitter(invalidDir, "testpkg")
-
-		err = em.EmitSchemas([]*ast.Schema{})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to create directory")
-	})
-}
-
-func TestEmitter_EmitHelpers(t *testing.T) {
-	tempDir := t.TempDir()
-	em := NewEmitter(tempDir, "helpertest")
-
-	pubSchema := &ast.Schema{
-		Name: "public",
-		Enums: map[string]*ast.Enum{
-			"role": {
-				Name:   "role",
-				Values: []string{"admin", "member"},
+				models := assertValidGoFile(
+					t, filepath.Join(outDir, "models.go"),
+				)
+				assert.Contains(t, models, "type PublicUser struct")
+				assert.Contains(t, models, "type PublicPost struct")
 			},
 		},
-		Tables: map[string]*ast.Table{
-			"users": {
-				Name: "users",
-				Columns: []*ast.Column{
-					{
-						Name: "id",
-						Type: "bigint",
-					},
-				},
+		{
+			name: "empty schemas slice emits valid boilerplate without enums",
+			schemas: func(t *testing.T) []*ast.Schema {
+				return []*ast.Schema{nil}
+			},
+			files: baseFiles,
+			verify: func(t *testing.T, outDir string) {
+				assert.NoFileExists(t, filepath.Join(outDir, "enums.go"))
+				rels := assertValidGoFile(
+					t, filepath.Join(outDir, "relations.go"),
+				)
+				assert.NotContains(t, rels, "func init()")
+			},
+		},
+		{
+			name: "zero column table omits dangling Model fields comment",
+			schemas: func(t *testing.T) []*ast.Schema {
+				sc := &ast.Schema{
+					Name:   "public",
+					Tables: make(map[string]*ast.Table),
+				}
+				sc.Tables["empty_tbl"] = &ast.Table{
+					Name:   "empty_tbl",
+					Schema: sc,
+				}
+				return []*ast.Schema{sc}
+			},
+			files: baseFiles,
+			verify: func(t *testing.T, outDir string) {
+				models := assertValidGoFile(
+					t, filepath.Join(outDir, "models.go"),
+				)
+				assert.NotContains(t, models, "// Model fields")
+				hydrate := assertValidGoFile(
+					t, filepath.Join(outDir, "hydrate.go"),
+				)
+				assert.NotContains(t, hydrate, "switch col")
+			},
+		},
+		{
+			name: "schema and table name collision avoids duplicate struct",
+			schemas: func(t *testing.T) []*ast.Schema {
+				scPub := &ast.Schema{
+					Name:   "public",
+					Tables: make(map[string]*ast.Table),
+				}
+				scPub.Tables["users"] = &ast.Table{
+					Name:    "users",
+					Schema:  scPub,
+					Columns: []*ast.Column{{Name: "id", Type: "int4"}},
+				}
+				scCollision := &ast.Schema{
+					Name:   "public_user",
+					Tables: make(map[string]*ast.Table),
+				}
+				return []*ast.Schema{scCollision, scPub}
+			},
+			files: baseFiles,
+			verify: func(t *testing.T, outDir string) {
+				scSrc := assertValidGoFile(
+					t, filepath.Join(outDir, "schema.go"),
+				)
+				assert.Contains(t, scSrc, "type schemaNamespacePublicUser")
+				assert.Contains(t, scSrc, "type schemaTablePublicUser")
 			},
 		},
 	}
-	pubSchema.Tables["users"].Schema = pubSchema
-	tables := []*ast.Table{pubSchema.Tables["users"]}
-	schemas := []*ast.Schema{pubSchema}
 
-	t.Run("emitModels writes models.go", func(t *testing.T) {
-		err := em.emitModels(tempDir, tables)
-		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(tempDir, "models.go"))
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("emitMutator writes mutator.go", func(t *testing.T) {
-		err := em.emitMutator(tempDir, tables)
-		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(tempDir, "mutator.go"))
-	})
+			outDir := t.TempDir()
+			em := emitter.NewEmitter(outDir, "testdb")
+			err := em.EmitSchemas(tt.schemas(t))
+			require.NoError(t, err)
 
-	t.Run("emitSchema writes schema.go", func(t *testing.T) {
-		err := em.emitSchema(tempDir, schemas)
-		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(tempDir, "schema.go"))
-	})
+			entries, err := os.ReadDir(outDir)
+			require.NoError(t, err)
+			gotNames := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				gotNames = append(gotNames, entry.Name())
+			}
+			assert.ElementsMatch(t, tt.files, gotNames)
 
-	t.Run("emitTable writes table.go", func(t *testing.T) {
-		err := em.emitTable(tempDir, schemas)
-		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(tempDir, "table.go"))
-	})
+			for _, f := range tt.files {
+				assertValidGoFile(t, filepath.Join(outDir, f))
+			}
+			tt.verify(t, outDir)
+		})
+	}
 
-	t.Run("emitHydrate writes hydrate.go", func(t *testing.T) {
-		err := em.emitHydrate(tempDir, tables)
-		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(tempDir, "hydrate.go"))
-	})
+	t.Run(
+		"removes stale enums.go when re-emitted without enums",
+		func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("emitDehydrate writes dehydrate.go", func(t *testing.T) {
-		err := em.emitDehydrate(tempDir, tables)
-		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(tempDir, "dehydrate.go"))
-	})
+			outDir := t.TempDir()
+			em := emitter.NewEmitter(outDir, "testdb")
+			require.NoError(t, em.EmitSchemas(newFixtureSchemas(t)))
+			assert.FileExists(t, filepath.Join(outDir, "enums.go"))
 
-	t.Run("emitRelations writes relations.go", func(t *testing.T) {
-		err := em.emitRelations(tempDir, tables)
-		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(tempDir, "relations.go"))
-	})
+			noEnumSc := &ast.Schema{
+				Name:   "public",
+				Tables: make(map[string]*ast.Table),
+			}
+			require.NoError(t, em.EmitSchemas([]*ast.Schema{noEnumSc}))
+			assert.NoFileExists(t, filepath.Join(outDir, "enums.go"))
+		})
 
-	t.Run("emitQuery writes query.go", func(t *testing.T) {
-		err := em.emitQuery(tempDir, tables)
-		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(tempDir, "query.go"))
-	})
+	errTests := []struct {
+		name        string
+		pkgName     string
+		setup       func(t *testing.T) string
+		errContains string
+	}{
+		{
+			name:    "output path blocked by regular file",
+			pkgName: "testdb",
+			setup: func(t *testing.T) string {
+				blocked := filepath.Join(t.TempDir(), "file")
+				require.NoError(t, os.WriteFile(blocked, []byte("x"), 0o644))
+				return blocked
+			},
+			errContains: "failed to create directory",
+		},
+		{
+			name:    "invalid package name fails formatting",
+			pkgName: "123 invalid pkg",
+			setup: func(t *testing.T) string {
+				return t.TempDir()
+			},
+			errContains: "failed to format generated",
+		},
+	}
 
-	t.Run("emitEnums writes enums.go when enums present", func(
-		t *testing.T,
-	) {
-		err := em.emitEnums(tempDir, schemas)
-		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(tempDir, "enums.go"))
-	})
+	for _, tt := range errTests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("emitEnums does not write enums.go when no enums", func(
-		t *testing.T,
-	) {
-		emptyDir := t.TempDir()
-		emptySchemas := []*ast.Schema{{Name: "public"}}
-		err := em.emitEnums(emptyDir, emptySchemas)
-		require.NoError(t, err)
-		assert.NoFileExists(t, filepath.Join(emptyDir, "enums.go"))
-	})
+			em := emitter.NewEmitter(tt.setup(t), tt.pkgName)
+			err := em.EmitSchemas(newFixtureSchemas(t))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.errContains)
+		})
+	}
 }

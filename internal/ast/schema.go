@@ -1,7 +1,10 @@
+// Package ast defines the intermediate PostgreSQL schema, table, column, enum,
+// constraint, and relationship metadata used during code generation.
 package ast
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 
 	"github.com/ettle/strcase"
@@ -21,14 +24,20 @@ func (s *Schema) ToGoPascalName() string {
 
 // SortedTables returns the schema tables sorted by name.
 func (s *Schema) SortedTables() []*Table {
-	res := make([]*Table, 0, len(s.Tables))
-	for _, t := range s.Tables {
-		res = append(res, t)
-	}
+	return slices.SortedFunc(
+		maps.Values(s.Tables),
+		func(a *Table, b *Table) int {
+			return cmp.Compare(a.Name, b.Name)
+		},
+	)
+}
 
-	slices.SortFunc(res, func(a *Table, b *Table) int {
-		return cmp.Compare(a.Name, b.Name)
-	})
-
-	return res
+// SortedEnums returns the schema enums sorted by name.
+func (s *Schema) SortedEnums() []*Enum {
+	return slices.SortedFunc(
+		maps.Values(s.Enums),
+		func(a *Enum, b *Enum) int {
+			return cmp.Compare(a.Name, b.Name)
+		},
+	)
 }

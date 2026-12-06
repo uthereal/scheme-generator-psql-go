@@ -9,6 +9,7 @@ import (
 )
 
 func TestSchema_ToGoPascalName(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		schema ast.Schema
@@ -28,12 +29,15 @@ func TestSchema_ToGoPascalName(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, tt.schema.ToGoPascalName())
 		})
 	}
 }
 
 func TestSchema_SortedTables(t *testing.T) {
+	t.Parallel()
 	tblA := &ast.Table{Name: "accounts"}
 	tblB := &ast.Table{Name: "blogs"}
 	tblU := &ast.Table{Name: "users"}
@@ -61,13 +65,55 @@ func TestSchema_SortedTables(t *testing.T) {
 				Name:   "empty",
 				Tables: map[string]*ast.Table{},
 			},
-			want: []*ast.Table{},
+			want: nil,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, tt.schema.SortedTables())
+		})
+	}
+}
+
+func TestSchema_SortedEnums(t *testing.T) {
+	t.Parallel()
+	enumA := &ast.Enum{Name: "account_status"}
+	enumZ := &ast.Enum{Name: "zone_type"}
+
+	tests := []struct {
+		name   string
+		schema ast.Schema
+		want   []*ast.Enum
+	}{
+		{
+			name: "unsorted map returns sorted slice",
+			schema: ast.Schema{
+				Name: "public",
+				Enums: map[string]*ast.Enum{
+					"zone_type":      enumZ,
+					"account_status": enumA,
+				},
+			},
+			want: []*ast.Enum{enumA, enumZ},
+		},
+		{
+			name: "empty enums map",
+			schema: ast.Schema{
+				Name:  "empty",
+				Enums: map[string]*ast.Enum{},
+			},
+			want: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.schema.SortedEnums())
 		})
 	}
 }

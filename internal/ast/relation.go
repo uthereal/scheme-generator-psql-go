@@ -56,42 +56,40 @@ type RelationBelongsToMany struct {
 	ParentKeyCol       *Column
 }
 
+// formatQueryRelationType formats a 3-type-parameter schema relation type.
+func formatQueryRelationType(
+	kind string, parentModel string, childModel string, childMutator string,
+) string {
+	return fmt.Sprintf(
+		"relation.%s[\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t]",
+		kind, parentModel, childModel, childMutator,
+	)
+}
+
 // ToQueryRelationType returns the type-safe schema relation type.
 func (r *RelationBelongsTo) ToQueryRelationType() string {
-	return fmt.Sprintf(
-		"relation.BelongsTo[\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t]",
-		r.ParentModel,
-		r.ChildModel,
-		r.ChildMutator,
+	return formatQueryRelationType(
+		"BelongsTo", r.ParentModel, r.ChildModel, r.ChildMutator,
 	)
 }
 
 // ToQueryRelationType returns the type-safe schema relation type.
 func (r *RelationHasOne) ToQueryRelationType() string {
-	return fmt.Sprintf(
-		"relation.HasOne[\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t]",
-		r.ParentModel,
-		r.ChildModel,
-		r.ChildMutator,
+	return formatQueryRelationType(
+		"HasOne", r.ParentModel, r.ChildModel, r.ChildMutator,
 	)
 }
 
 // ToQueryRelationType returns the type-safe schema relation type.
 func (r *RelationHasMany) ToQueryRelationType() string {
-	return fmt.Sprintf(
-		"relation.HasMany[\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t]",
-		r.ParentModel,
-		r.ChildModel,
-		r.ChildMutator,
+	return formatQueryRelationType(
+		"HasMany", r.ParentModel, r.ChildModel, r.ChildMutator,
 	)
 }
 
 // ToQueryRelationType returns the type-safe schema relation type.
 func (r *RelationBelongsToMany) ToQueryRelationType() string {
-	return fmt.Sprintf(
-		"relation.BelongsToMany[\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t]",
-		r.ParentModel,
-		r.ChildModel,
-		r.ChildMutator,
+	return formatQueryRelationType(
+		"BelongsToMany", r.ParentModel, r.ChildModel, r.ChildMutator,
 	)
 }

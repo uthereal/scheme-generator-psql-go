@@ -23,10 +23,10 @@ internal/ast/        → In-memory schema representation (AST)
 internal/pipe/       → Generic fluent transformation pipeline (Pipe[T])
          │
          ▼
-internal/emitter/    → Template-based Go code generation (text/template + go/format)
+internal/emitter/    → Template-based Go code generation (text/template + golang.org/x/tools/imports)
          │
          ▼
-internal/fs/         → Atomic filesystem writes & directory management
+internal/fs/         → SQL migration discovery and staged output copying
          │
          ▼
 Generated Go Code    → Type-safe models, queries, mutators, tables, schemas, relations
@@ -70,8 +70,8 @@ Parses PostgreSQL DDL migrations and simulates schema state over time:
 
 Compiles the AST into strongly-typed Go source code using embedded templates:
 
-- Uses `text/template` with embedded templates via `//go:embed template/*.go.tmpl`.
-- Formats emitted Go source code with `go/format` (`format.Source`).
+- Uses `text/template` with pre-parsed embedded templates via `//go:embed template/*.tmpl`.
+- Formats emitted Go source code and prunes unused imports with `golang.org/x/tools/imports` (`imports.Process`), propagating formatting errors directly.
 - Strictly enforces the **80-character line width** constraint across all generated Go files
   (verified by `generator_test.go`).
 - Emitted code imports `github.com/uthereal/scheme-runtime-psql-go` runtime contracts
@@ -100,13 +100,13 @@ Top-level coordinator wiring together parser, emitter, and filesystem:
 
 ### 5. `internal/pipe/` (Generic Fluent Pipeline)
 
-- Generic fluent transformation utility (`Pipe[T any]`) for slice mapping, filtering,
-  and transformation without imperative loops.
+- Generic single-value fluent transformation wrapper (`Pipe[T any]`) with `Do`, `DoUnary`, and `Unwrap`.
 
 ### 6. `internal/fs/` (Filesystem Utilities)
 
-- Reads and sorts SQL migration files in deterministic order.
-- Provides atomic directory creation, writing, and copying.
+- Reads and sorts SQL migration files in deterministic order (`ReadSQLFiles`).
+- Copies staged output files and directories (`CopyDir`, `CopyFile`), while
+  temporary-directory staging is coordinated by `pkg/generator/`.
 
 ### 7. `internal/inflection/` (Inflection Rules)
 
@@ -120,7 +120,7 @@ Top-level coordinator wiring together parser, emitter, and filesystem:
 ### 9. `example/` (Reference Fixtures & Integration Tests)
 
 - Migration SQL scripts (`01_init.sql`, `02_refactor_renames.sql`, etc.).
-- Generated reference code (`example/generated/`).
+- Generated reference code (`example/generated/`, gitignored and regenerated on demand via `task generate`).
 - End-to-end integration tests validating generated code against live PostgreSQL databases.
 
 ---
@@ -130,12 +130,14 @@ Top-level coordinator wiring together parser, emitter, and filesystem:
 | Dependency | Purpose |
 | --- | --- |
 | `github.com/wasilibs/go-pgquery` | WASM-based PostgreSQL parser extracting native DDL ASTs |
+| `github.com/pganalyze/pg_query_go/v6` | PostgreSQL AST protobuf types produced by `go-pgquery` |
 | `github.com/uthereal/scheme-runtime-psql-go` | Runtime ORM library backing generated models and queries |
 | `github.com/ettle/strcase` | Case transformations (PascalCase, camelCase, snake_case) |
 | `github.com/jinzhu/inflection` | Word pluralization and singularization |
-| `github.com/jackc/pgx/v5` | PostgreSQL driver and identifier sanitization |
+| `github.com/google/uuid` | UUID support in generated models and integration tests |
+| `golang.org/x/tools` | In-process import management and formatting (`imports.Process`) |
+| `github.com/jackc/pgx/v5` | PostgreSQL driver and `pgtype` types |
 | `github.com/stretchr/testify` | Assertions and test suites (`assert`, `require`) |
-| `github.com/testcontainers/testcontainers-go` | Ephemeral PostgreSQL containers for integration tests |
 
 ---
 

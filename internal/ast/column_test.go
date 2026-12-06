@@ -9,6 +9,7 @@ import (
 )
 
 func TestColumn_ToModelType(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		col  ast.Column
@@ -42,13 +43,34 @@ func TestColumn_ToModelType(t *testing.T) {
 			want: "[]string",
 		},
 		{
-			name: "custom enum",
+			name: "custom enum without schema",
 			col: ast.Column{
 				Name:       "status",
 				Type:       "status_enum",
 				CustomType: ast.CustomEnum,
 			},
 			want: "StatusEnum",
+		},
+		{
+			name: "custom enum with resolved schema enum",
+			col: ast.Column{
+				Name:       "status",
+				Type:       "status_enum",
+				CustomType: ast.CustomEnum,
+				Enum: &ast.Enum{
+					Name:   "status_enum",
+					Schema: &ast.Schema{Name: "billing"},
+				},
+			},
+			want: "BillingStatusEnum",
+		},
+		{
+			name: "money maps to string",
+			col: ast.Column{
+				Name: "amount",
+				Type: "money",
+			},
+			want: "string",
 		},
 		{
 			name: "custom domain",
@@ -209,16 +231,72 @@ func TestColumn_ToModelType(t *testing.T) {
 			},
 			want: "[]byte",
 		},
+		{
+			name: "time maps to pgtype.Time",
+			col:  ast.Column{Name: "opens_at", Type: "time"},
+			want: "pgtype.Time",
+		},
+		{
+			name: "serial2 maps to int16",
+			col:  ast.Column{Name: "id", Type: "serial2"},
+			want: "int16",
+		},
+		{
+			name: "serial4 maps to int32",
+			col:  ast.Column{Name: "id", Type: "serial4"},
+			want: "int32",
+		},
+		{
+			name: "serial8 maps to int64",
+			col:  ast.Column{Name: "id", Type: "serial8"},
+			want: "int64",
+		},
+		{
+			name: "uppercase postgres type is normalized",
+			col:  ast.Column{Name: "count", Type: "INTEGER"},
+			want: "int32",
+		},
+		{
+			name: "nullable custom enum",
+			col: ast.Column{
+				Name:       "status",
+				Type:       "status",
+				CustomType: ast.CustomEnum,
+				Enum: &ast.Enum{
+					Name:   "status",
+					Schema: &ast.Schema{Name: "public"},
+				},
+				IsNullable: true,
+			},
+			want: "*PublicStatus",
+		},
+		{
+			name: "array custom enum",
+			col: ast.Column{
+				Name:       "statuses",
+				Type:       "status",
+				CustomType: ast.CustomEnum,
+				Enum: &ast.Enum{
+					Name:   "status",
+					Schema: &ast.Schema{Name: "public"},
+				},
+				IsArray: true,
+			},
+			want: "[]PublicStatus",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, tt.col.ToModelType())
 		})
 	}
 }
 
 func TestColumn_ToQueryColumnType(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		modelName string
@@ -506,20 +584,93 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 			},
 			want: "column.NullableIntervalColumn[User, pgtype.Interval]",
 		},
+		{
+			name:      "long custom enum wraps type parameters",
+			modelName: "NexusFranchiseInquiry",
+			col: ast.Column{
+				Name:       "status",
+				Type:       "franchise_inquiry_status",
+				CustomType: ast.CustomEnum,
+				Enum: &ast.Enum{
+					Name:   "franchise_inquiry_status",
+					Schema: &ast.Schema{Name: "nexus"},
+				},
+			},
+			want: "column.StringColumn[\n\t\t\t\tNexusFranchiseInquiry,\n\t\t\t\tNexusFranchiseInquiryStatus,\n\t\t\t]",
+		},
+		{
+			name:      "time maps to Column with pgtype.Time",
+			modelName: "Shop",
+			col:       ast.Column{Name: "opens_at", Type: "time"},
+			want:      "column.Column[Shop, pgtype.Time]",
+		},
+		{
+			name:      "nullable timestamp maps to NullableColumn",
+			modelName: "Post",
+			col: ast.Column{
+				Name:       "published_at",
+				Type:       "timestamptz",
+				IsNullable: true,
+			},
+			want: "column.NullableColumn[Post, time.Time]",
+		},
+		{
+			name:      "numeric maps to DecimalColumn",
+			modelName: "Item",
+			col:       ast.Column{Name: "price", Type: "numeric"},
+			want:      "column.DecimalColumn[Item, pgtype.Numeric]",
+		},
+		{
+			name:      "nullable numeric maps to NullableColumn",
+			modelName: "Item",
+			col: ast.Column{
+				Name:       "price",
+				Type:       "numeric",
+				IsNullable: true,
+			},
+			want: "column.NullableColumn[Item, pgtype.Numeric]",
+		},
+		{
+			name:      "point maps to GeoColumn",
+			modelName: "Place",
+			col:       ast.Column{Name: "loc", Type: "point"},
+			want:      "column.GeoColumn[Place, pgtype.Point]",
+		},
+		{
+			name:      "nullable point maps to NullableGeoColumn",
+			modelName: "Place",
+			col: ast.Column{
+				Name:       "loc",
+				Type:       "point",
+				IsNullable: true,
+			},
+			want: "column.NullableGeoColumn[Place, pgtype.Point]",
+		},
+		{
+			name:      "money maps to StringColumn",
+			modelName: "Order",
+			col:       ast.Column{Name: "total", Type: "money"},
+			want:      "column.StringColumn[Order, string]",
+		},
+		{
+			name:      "unknown type falls back to Column",
+			modelName: "Doc",
+			col:       ast.Column{Name: "body", Type: "tsvector"},
+			want:      "column.Column[Doc, string]",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(
-				t,
-				tt.want,
-				tt.col.ToQueryColumnType(tt.modelName),
-			)
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.col.ToQueryColumnType(tt.modelName))
 		})
 	}
 }
 
 func TestColumn_ToGoPascalName(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		col  ast.Column
@@ -564,12 +715,15 @@ func TestColumn_ToGoPascalName(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, tt.col.ToGoPascalName())
 		})
 	}
 }
 
 func TestColumnNames(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		cols []*ast.Column
@@ -588,10 +742,17 @@ func TestColumnNames(t *testing.T) {
 			cols: []*ast.Column{},
 			want: []string{},
 		},
+		{
+			name: "nil slice",
+			cols: nil,
+			want: []string{},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, ast.ColumnNames(tt.cols))
 		})
 	}

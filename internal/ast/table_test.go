@@ -9,6 +9,7 @@ import (
 )
 
 func TestTable_ToGoModelName(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		tbl  ast.Table
@@ -62,16 +63,34 @@ func TestTable_ToGoModelName(t *testing.T) {
 			},
 			want: "AuthUser",
 		},
+		{
+			name: "nil schema returns table name only",
+			tbl: ast.Table{
+				Name: "users",
+			},
+			want: "User",
+		},
+		{
+			name: "empty schema name returns table name only",
+			tbl: ast.Table{
+				Name:   "users",
+				Schema: &ast.Schema{Name: ""},
+			},
+			want: "User",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, tt.tbl.ToGoModelName())
 		})
 	}
 }
 
 func TestTable_ToGoTableName(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		tbl  ast.Table
@@ -137,16 +156,48 @@ func TestTable_ToGoTableName(t *testing.T) {
 			},
 			want: "NexusCache",
 		},
+		{
+			name: "collision with plural variant in schema",
+			tbl: ast.Table{
+				Name: "nexus_cache",
+				Schema: &ast.Schema{
+					Name: "nexus",
+					Tables: map[string]*ast.Table{
+						"caches": {Name: "caches"},
+					},
+				},
+			},
+			want: "NexusCache",
+		},
+		{
+			name: "table equal to schema prefix plus underscore",
+			tbl: ast.Table{
+				Name:   "nexus_",
+				Schema: &ast.Schema{Name: "nexus"},
+			},
+			want: "Nexus",
+		},
+		{
+			name: "table equal to schema prefix plus multiple underscores",
+			tbl: ast.Table{
+				Name:   "nexus___",
+				Schema: &ast.Schema{Name: "nexus"},
+			},
+			want: "Nexus",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, tt.tbl.ToGoTableName())
 		})
 	}
 }
 
 func TestTable_ColumnNames(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		tbl  ast.Table
@@ -175,12 +226,15 @@ func TestTable_ColumnNames(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, tt.tbl.ColumnNames())
 		})
 	}
 }
 
 func TestTable_PrimaryKeyColumnNames(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		tbl  ast.Table
@@ -209,6 +263,8 @@ func TestTable_PrimaryKeyColumnNames(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, tt.tbl.PrimaryKeyColumnNames())
 		})
 	}

@@ -1,8 +1,10 @@
 package parser
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/pganalyze/pg_query_go/v6"
 
@@ -13,10 +15,18 @@ import (
 func (p *PostgresAccumulator) createSchema(
 	n *pg_query.Node_CreateSchemaStmt,
 ) error {
-	schemaName := n.CreateSchemaStmt.Schemaname
+	stmt := n.CreateSchemaStmt
+	schemaName := stmt.Schemaname
+	if schemaName == "" && stmt.Authrole != nil {
+		schemaName = stmt.Authrole.Rolename
+	}
+	if schemaName == "" {
+		return errors.New("missing schema name in create schema")
+	}
+
 	_, exists := p.mapSchemaNameToSchema[schemaName]
 	if exists {
-		if n.CreateSchemaStmt.IfNotExists {
+		if stmt.IfNotExists {
 			return nil
 		}
 		return fmt.Errorf("schema '%s' already exists", schemaName)
@@ -32,18 +42,13 @@ func (p *PostgresAccumulator) createSchema(
 }
 
 // createTable adds a new table metadata entry in the specified schema.
-func (p *PostgresAccumulator) createTable(
-	n *pg_query.Node_CreateStmt,
-) error {
+func (p *PostgresAccumulator) createTable(n *pg_query.Node_CreateStmt) error {
 	stmt := n.CreateStmt
 	if stmt.Relation == nil {
 		return errors.New("missing relation in create table")
 	}
 
-	schemaName := stmt.Relation.Schemaname
-	if schemaName == "" {
-		schemaName = defaultSchemaName
-	}
+	schemaName := cmp.Or(stmt.Relation.Schemaname, defaultSchemaName)
 
 	tableName := stmt.Relation.Relname
 	schema, err := p.getSchema(schemaName)
@@ -57,17 +62,50 @@ func (p *PostgresAccumulator) createTable(
 			return nil
 		}
 		return fmt.Errorf(
-			"table '%s.%s' already exists",
-			schemaName,
-			tableName,
+			"table '%s.%s' already exists", schemaName, tableName,
 		)
 	}
 
-	schema.Tables[tableName] = &ast.Table{
+	tbl := &ast.Table{
 		Name:   tableName,
 		Schema: schema,
 	}
 
+	for _, elt := range stmt.TableElts {
+		if elt == nil {
+			continue
+		}
+		colNode, ok := elt.Node.(*pg_query.Node_ColumnDef)
+		if !ok || colNode.ColumnDef == nil {
+			continue
+		}
+		if findTableColumn(tbl, colNode.ColumnDef.Colname) != nil {
+			return fmt.Errorf(
+				"column '%s' already exists in table '%s.%s'",
+				colNode.ColumnDef.Colname, schemaName, tableName,
+			)
+		}
+		err = p.addColumnDef(colNode.ColumnDef, tbl)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, elt := range stmt.TableElts {
+		if elt == nil {
+			continue
+		}
+		constrNode, ok := elt.Node.(*pg_query.Node_Constraint)
+		if !ok || constrNode.Constraint == nil {
+			continue
+		}
+		err = p.applyTableConstraint(constrNode.Constraint, tbl)
+		if err != nil {
+			return err
+		}
+	}
+
+	schema.Tables[tableName] = tbl
 	return nil
 }
 
@@ -86,7 +124,12 @@ func (p *PostgresAccumulator) createEnum(
 		return err
 	}
 
-	var enumVals []string
+	_, exists := schema.Enums[typeName]
+	if exists {
+		return fmt.Errorf("enum '%s.%s' already exists", scName, typeName)
+	}
+
+	enumVals := make([]string, 0, len(stmt.Vals))
 	for _, valNode := range stmt.Vals {
 		if valNode == nil {
 			continue
@@ -97,12 +140,14 @@ func (p *PostgresAccumulator) createEnum(
 				enumVals = append(enumVals, v.String_.Sval)
 			}
 		case *pg_query.Node_AConst:
+			if v.AConst == nil {
+				continue
+			}
 			strVal, ok := v.AConst.Val.(*pg_query.A_Const_Sval)
-			if ok {
+			if ok && strVal.Sval != nil {
 				enumVals = append(enumVals, strVal.Sval.Sval)
 			}
 		}
-
 	}
 
 	schema.Enums[typeName] = &ast.Enum{
@@ -125,10 +170,7 @@ func (p *PostgresAccumulator) createIndex(n *pg_query.Node_IndexStmt) error {
 		return errors.New("missing relation in create index")
 	}
 
-	schemaName := stmt.Relation.Schemaname
-	if schemaName == "" {
-		schemaName = defaultSchemaName
-	}
+	schemaName := cmp.Or(stmt.Relation.Schemaname, defaultSchemaName)
 
 	tbl, err := p.getTable(schemaName, stmt.Relation.Relname)
 	if err != nil {
@@ -146,7 +188,10 @@ func (p *PostgresAccumulator) createIndex(n *pg_query.Node_IndexStmt) error {
 		}
 		col := findTableColumn(tbl, elem.IndexElem.Name)
 		if col == nil {
-			return nil
+			return fmt.Errorf(
+				"column '%s' does not exist in table '%s.%s'",
+				elem.IndexElem.Name, schemaName, tbl.Name,
+			)
 		}
 		cols = append(cols, col)
 	}
@@ -159,10 +204,17 @@ func (p *PostgresAccumulator) createIndex(n *pg_query.Node_IndexStmt) error {
 		idxName = defaultConstraintName(tbl.Name, ast.ColumnNames(cols), "idx")
 	}
 
-	for _, existing := range tbl.UniqueConstraints {
-		if existing.Name == idxName {
+	hasDuplicate := slices.ContainsFunc(
+		tbl.UniqueConstraints,
+		func(existing *ast.UniqueConstraint) bool {
+			return existing.Name == idxName
+		},
+	)
+	if hasDuplicate {
+		if stmt.IfNotExists {
 			return nil
 		}
+		return fmt.Errorf("index '%s' already exists", idxName)
 	}
 
 	tbl.UniqueConstraints = append(

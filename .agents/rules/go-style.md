@@ -1,7 +1,7 @@
 # Rule: Go Style Guide & Engineering Standards
 
-Apply these conventions when writing, refactoring, or reviewing Go code,
-tests, and protocol buffers in this repository.
+Apply these conventions when writing, refactoring, or reviewing Go code and
+tests in this repository.
 
 ---
 
@@ -24,11 +24,12 @@ tests, and protocol buffers in this repository.
   (e.g., `const (...)`, `var (...)`). Declare each constant or variable
   individually on its own line using an explicit `const` or `var` keyword.
 - **80-Character Limit:** Every `.go` file is strictly formatted to a
-  maximum of **80 characters per line**. This applies to logic, long
-  `fmt.Errorf` chains, and anonymous closures.
-    - **String Literals:** Long string literals MUST NOT be concatenated
-      with `+` across multiple lines. Keep strings on a single line even if
-      they exceed 80 characters to preserve literal formatting.
+  maximum of **80 visual columns per line (counting a tab as 4 columns)**.
+  Keep short signatures and calls on a single line; pack wrapped parameters
+  and arguments densely up to 80 columns.
+    - **Permitted Single-Line Exceptions:** Long string literals (never
+      concatenate with `+` across lines), URLs, `contract.Set[T]{IsSet: ..., Value: ...}`
+      mutator entries, chained query-builder calls, and tabular lookup maps.
 - **Goimports:** **DO NOT** run `goimports`. The `goimports` engine does
   not enforce the 80-character limit or project formatting styles.
   Manage imports and formatting manually.
@@ -40,11 +41,9 @@ tests, and protocol buffers in this repository.
 ### Identifiers
 
 - **Import Aliases:** Avoid aliasing imports unless resolving package
-  name collisions or standard `go.chromium.org` AIP packages. When collisions
-  require aliasing, use descriptive naming that clearly defines boundaries
-  (e.g., `internalfs` for the internal `fs` package, `internalaip160`).
-    - **Generated Protos:** NEVER alias generated protobuf packages.
-      Use default generated package names directly.
+  name collisions. When collisions require aliasing, use descriptive naming
+  that clearly defines boundaries (e.g., `internalfs` for the internal `fs`
+  package).
 - **Variables / Functions:** Use `camelCase` for unexported and
   `PascalCase` for exported members.
 - **Map Variable Naming (Key-Value Self-Documentation):** Map variables MUST be
@@ -57,7 +56,7 @@ tests, and protocol buffers in this repository.
   parameters (e.g., `if p == nil { return ... }`). Non-nil safety is the
   caller's responsibility.
 - **Receivers:** Use short single-letter or two-letter abbreviations
-  (e.g., `e *Emitter`, `p *PostgresAccumulator`, `g *Generator`).
+  (e.g., `e *Emitter`, `p *PostgresAccumulator`, `c *Column`).
 - **Timestamps:** Use the `_at` suffix for timestamp fields and columns
   (e.g., `operations_ready_at`, `created_at`).
 - **Contexts:** When deriving a context, prefix with `ctx` followed by a
@@ -83,9 +82,12 @@ tests, and protocol buffers in this repository.
 
 ### Documentation
 
-- **Godocs:** All functions, methods, exported types, and package-private
-  variables (e.g., `var myInternalMap = ...`) MUST have Godoc comments
-  consisting of complete sentences starting with the element name.
+- **Package Docs:** Every package (`internal/*`, `pkg/*`, `cmd`) MUST have a
+  `// Package <pkg> ...` doc comment.
+- **Godocs:** All functions, methods, types, interface methods, constants, and
+  package-private variables MUST have Godoc comments consisting of complete
+  sentences starting with the element name and ending with a period —
+  **excluding `Test*` and `TestMain` functions (zero Godoc on `Test*`)**.
 
 ---
 
@@ -114,8 +116,10 @@ tests, and protocol buffers in this repository.
 
 ## Errors and Logging
 
-- **Explicit Checks:** Always check errors immediately after calls. All
-  map lookups returning `ok` booleans must be checked.
+- **Explicit Checks & Naming:** Always check errors immediately after calls.
+  All map lookups returning `ok` booleans must be checked. Generic error
+  variables MUST be named `err` — never invent custom names like `errRead`,
+  `statErr`, or `writeErr` (only `wantErr` in test table structs is allowed).
 - **Error Wrapping:** Native Go errors must NOT be complete sentences.
   Start with a lowercase letter, omit ending punctuation, and use `->` as
   the wrapping delimiter:
@@ -155,41 +159,27 @@ tests, and protocol buffers in this repository.
 
 ---
 
-## System Considerations (Database & API)
-
-### API Design (AIP Compliance)
-
-- **Filtering (AIP-160):** Use `internal/aip160` (or project AIP parser).
-  Configure via `filter_fields` in validation context.
-- **Ordering (AIP-132):** Use `internal/aip132` (or project AIP parser).
-  Configure via `order_fields` in validation context.
-- **Pagination (AIP-158):** Use standard `PageSize` and `PageToken`
-  fields. Configure via `request` in validation context.
-- **Query Builder:** Always use the generated query builder, typed
-  columns, and methods (`db.Or(...)`, `column.Lt(...)`, `column.IsNull()`)
-  rather than raw `db.WhereCondition{Sql: ...}` strings.
-
----
-
 ## Testing Standards
 
-- **Table-Driven & Closures:** Use table-driven tests (`[]struct{...}`)
-  or `t.Run("name", func(t *testing.T) { ... })` subtest closures.
+- **Table-Driven & Split Tables:** Use table-driven tests split into `tests`
+  (positive paths) and `errTests` (error paths) with `t.Run` + `t.Parallel()`.
+- **Test File Purity:** `*_test.go` files contain ONLY `Test*` functions; all
+  helpers (`t.Helper()` + Godoc), mocks, fixtures, and `TestMain` reside in
+  `main_test.go`.
 - **Assertions:** Use `github.com/stretchr/testify/assert` and `require`.
   Use `require` for setup/fatal checks, `assert` for properties.
 - **Testing Packages:**
     - **White Box:** Use `package mypkg` in `{{file}}_test.go` for internals.
     - **Black Box:** Use `package mypkg_test` to test public surface and
       prevent import cycles.
-- **Organization:** Use `main_test.go` for shared mocks and `TestMain`.
 - **Integration:** Use `testcontainers-go` for database testing. Use
   isolated template databases (`db, cleanup, err := pg.CreateDB(ctx, t)`)
   for total test isolation rather than table truncation.
 - **Timestamp Fidelity:** Use `.Truncate(time.Microsecond)` on timestamps
   to ensure stable equality comparisons across DB/JSON round-trips.
-- **Generated Output Verification:** Generator integration tests MUST verify
-  the 80-character line width constraint on all generated files, excluding
-  long string literal lines (e.g., `sqlStr :=`).
+- **Generated Output Verification:** Generator tests MUST verify `gofmt`
+  idempotency and the 80-visual-column (tab = 4) line width constraint on all
+  generated files.
 
 ---
 

@@ -7,3 +7,6 @@
 
 # Taskfile cache
 .task/
+
+# Build and test output
+dist/

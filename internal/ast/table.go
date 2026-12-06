@@ -24,30 +24,6 @@ type Table struct {
 	HasMany           []*RelationHasMany
 }
 
-// ToGoTableName converts a table state to a Go table name for scoped
-// accessors.
-func (t *Table) ToGoTableName() string {
-	rawName := t.Name
-	if t.Schema == nil || t.Schema.Name == "" {
-		return formatTableIdentifier(rawName)
-	}
-
-	prefix := strings.ToLower(t.Schema.Name) + "_"
-	hasPrefix := strings.HasPrefix(strings.ToLower(rawName), prefix)
-	if !hasPrefix || len(rawName) <= len(prefix) {
-		return formatTableIdentifier(rawName)
-	}
-
-	candidate := rawName[len(prefix):]
-	if t.Schema.Tables != nil {
-		if _, exists := t.Schema.Tables[candidate]; exists {
-			return formatTableIdentifier(rawName)
-		}
-	}
-
-	return formatTableIdentifier(candidate)
-}
-
 // formatTableIdentifier inflects and formats a table identifier into
 // PascalCase.
 func formatTableIdentifier(rawName string) string {
@@ -57,6 +33,42 @@ func formatTableIdentifier(rawName string) string {
 		Unwrap()
 }
 
+// ToGoTableName converts a table state to a Go table name for scoped
+// accessors.
+func (t *Table) ToGoTableName() string {
+	rawName := t.Name
+	if t.Schema == nil || t.Schema.Name == "" {
+		return formatTableIdentifier(rawName)
+	}
+
+	prefix := strings.ToLower(t.Schema.Name) + "_"
+	lowerName := strings.ToLower(rawName)
+	lowerCandidate, hasPrefix := strings.CutPrefix(lowerName, prefix)
+	if !hasPrefix || lowerCandidate == "" {
+		return formatTableIdentifier(rawName)
+	}
+
+	candidate := lowerCandidate
+	if len(rawName) == len(lowerName) {
+		candidate = rawName[len(prefix):]
+	}
+	candidateGoName := formatTableIdentifier(candidate)
+	if candidateGoName == "" {
+		return formatTableIdentifier(rawName)
+	}
+
+	for otherName, otherTbl := range t.Schema.Tables {
+		if otherTbl == t || otherName == rawName {
+			continue
+		}
+		if formatTableIdentifier(otherName) == candidateGoName {
+			return formatTableIdentifier(rawName)
+		}
+	}
+
+	return candidateGoName
+}
+
 // ToGoModelName converts a table state to a Go model name.
 func (t *Table) ToGoModelName() string {
 	tblName := t.ToGoTableName()
@@ -64,12 +76,7 @@ func (t *Table) ToGoModelName() string {
 		return tblName
 	}
 
-	schemaName := pipe.NewPipe(t.Schema.Name).
-		DoUnary(inflection.Singular).
-		DoUnary(strcase.ToGoPascal).
-		Unwrap()
-
-	return schemaName + tblName
+	return formatTableIdentifier(t.Schema.Name) + tblName
 }
 
 // ColumnNames retrieves the names of all columns from the table.

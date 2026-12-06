@@ -11,12 +11,20 @@ import (
 {{- range $tbl := .Tables }}
 	{{- $modelName := $tbl.ToGoModelName }}
 
+	{{- if $tbl.Schema }}
 	// {{ $modelName }} represents a model for {{ $tbl.Schema.Name }}.{{ $tbl.Name }}.
+	{{- else }}
+	// {{ $modelName }} represents a model for {{ $tbl.Name }}.
+	{{- end }}
 	type {{ $modelName }} struct {
+		{{- if $tbl.Columns }}
 		// Model fields
 		{{- range $tbl.Columns }}
 			{{ .ToGoPascalName }} {{ .ToModelType }}
 		{{- end }}
+		{{- end }}
+
+		{{- if or $tbl.BelongsTo $tbl.HasOne $tbl.HasMany $tbl.BelongsToMany }}
 
 		// Relations
 		{{- range $tbl.BelongsTo }}
@@ -30,6 +38,7 @@ import (
 		{{- end }}
 		{{- range $tbl.BelongsToMany }}
 			{{ .FieldName }} []*{{ .ChildModel }}
+		{{- end }}
 		{{- end }}
 	}
 {{- end }}

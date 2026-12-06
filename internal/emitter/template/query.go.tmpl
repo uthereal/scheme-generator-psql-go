@@ -6,6 +6,7 @@ import (
 	"github.com/uthereal/scheme-runtime-psql-go/pkg/orm"
 )
 {{- range $tbl := .Tables }}
+	{{- if $tbl.Schema }}
 	{{- $mName := $tbl.ToGoModelName }}
 	{{- $tName := $tbl.ToGoTableName }}
 
@@ -17,7 +18,7 @@ import (
 		{{ $mName }}Mutator,
 	] {
 		compiler := grammar.NewPostgresGrammar()
-		res := orm.NewQueryBuilder[
+		return orm.NewQueryBuilder[
 			{{ $mName }},
 			{{ $mName }}Mutator,
 		](
@@ -27,6 +28,6 @@ import (
 			Hydrate.{{ $mName }},
 			Dehydrate.{{ $mName }},
 		)
-		return res
 	}
+	{{- end }}
 {{- end }}

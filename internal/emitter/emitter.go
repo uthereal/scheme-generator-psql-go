@@ -1,23 +1,22 @@
+// Package emitter renders intermediate PostgreSQL AST metadata into formatted
+// Go source files for scheme-runtime-psql-go.
 package emitter
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/uthereal/scheme-generator-psql-go/internal/ast"
 )
 
-// Emitter generates Go files from the intermediate database state.
-type Emitter struct {
-	OutputDir   string
-	PackageName string
-}
-
-// outDirectoryUnixPermission defines default Unix file permission for output
+// outDirectoryUnixPermission defines default Unix file permissions for output
 // directory creation.
-var outDirectoryUnixPermission fs.FileMode = 0755
+const outDirectoryUnixPermission fs.FileMode = 0o755
 
 // NewEmitter initializes a new Emitter.
 func NewEmitter(outDir string, pkgName string) *Emitter {
@@ -25,6 +24,36 @@ func NewEmitter(outDir string, pkgName string) *Emitter {
 		OutputDir:   outDir,
 		PackageName: pkgName,
 	}
+}
+
+// hasRenderableRelation reports whether tbl has at least one relation that
+// relations.go.tmpl will emit into init().
+func hasRenderableRelation(tbl *ast.Table) bool {
+	if tbl.Schema == nil {
+		return false
+	}
+	for _, rel := range tbl.BelongsTo {
+		if rel.ChildTable != nil && rel.ChildTable.Schema != nil {
+			return true
+		}
+	}
+	for _, rel := range tbl.HasOne {
+		if rel.ChildTable != nil && rel.ChildTable.Schema != nil {
+			return true
+		}
+	}
+	for _, rel := range tbl.HasMany {
+		if rel.ChildTable != nil && rel.ChildTable.Schema != nil {
+			return true
+		}
+	}
+	for _, rel := range tbl.BelongsToMany {
+		if rel.ChildTable != nil && rel.ChildTable.Schema != nil &&
+			rel.ChildForeignKeyCol != nil && rel.ParentKeyCol != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // EmitSchemas generates all Go files for the provided schemas.
@@ -35,238 +64,105 @@ func (e *Emitter) EmitSchemas(schemas []*ast.Schema) error {
 		return fmt.Errorf("failed to create directory -> %w", err)
 	}
 
-	var tables []*ast.Table
+	sortedSchemas := make([]*ast.Schema, 0, len(schemas))
+	totalTables := 0
 	for _, sc := range schemas {
+		if sc == nil {
+			continue
+		}
+		sortedSchemas = append(sortedSchemas, sc)
+		totalTables += len(sc.Tables)
+	}
+	slices.SortFunc(sortedSchemas, func(a *ast.Schema, b *ast.Schema) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
+
+	tables := make([]*ast.Table, 0, totalTables)
+	for _, sc := range sortedSchemas {
 		tables = append(tables, sc.SortedTables()...)
 	}
 
-	err = e.emitModels(targetDir, tables)
-	if err != nil {
-		return err
+	hasRelations := slices.ContainsFunc(tables, hasRenderableRelation)
+
+	tableData := tablesTemplateData{
+		PackageName:  e.PackageName,
+		Tables:       tables,
+		HasRelations: hasRelations,
 	}
-
-	err = e.emitMutator(targetDir, tables)
-	if err != nil {
-		return err
-	}
-
-	err = e.emitSchema(targetDir, schemas)
-	if err != nil {
-		return err
-	}
-
-	err = e.emitTable(targetDir, schemas)
-	if err != nil {
-		return err
-	}
-
-	err = e.emitHydrate(targetDir, tables)
-	if err != nil {
-		return err
-	}
-
-	err = e.emitDehydrate(targetDir, tables)
-	if err != nil {
-		return err
-	}
-
-	err = e.emitRelations(targetDir, tables)
-	if err != nil {
-		return err
-	}
-
-	err = e.emitQuery(targetDir, tables)
-	if err != nil {
-		return err
-	}
-
-	err = e.emitEnums(targetDir, schemas)
-	if err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// emitModels renders model struct definitions to models.go.
-func (e *Emitter) emitModels(
-	targetDir string,
-	tables []*ast.Table,
-) error {
-	data := struct {
-		PackageName string
-		Tables      []*ast.Table
-	}{
+	schemaData := schemasTemplateData{
 		PackageName: e.PackageName,
-		Tables:      tables,
+		Schemas:     sortedSchemas,
 	}
-	return e.renderTemplate(
-		modelTemplateFile,
-		data,
-		filepath.Join(targetDir, "models.go"),
-	)
-}
 
-// emitMutator renders mutator struct definitions to mutator.go.
-func (e *Emitter) emitMutator(
-	targetDir string,
-	tables []*ast.Table,
-) error {
-	data := struct {
-		PackageName string
-		Tables      []*ast.Table
-	}{
-		PackageName: e.PackageName,
-		Tables:      tables,
-	}
-	return e.renderTemplate(
-		mutatorTemplateFile,
-		data,
-		filepath.Join(targetDir, "mutator.go"),
+	specs := make([]emitSpec, 0, 9)
+	specs = append(specs,
+		emitSpec{
+			tmplFile: modelTemplateFile,
+			outFile:  "models.go",
+			data:     tableData,
+		},
+		emitSpec{
+			tmplFile: mutatorTemplateFile,
+			outFile:  "mutator.go",
+			data:     tableData,
+		},
+		emitSpec{
+			tmplFile: schemaTemplateFile,
+			outFile:  "schema.go",
+			data:     schemaData,
+		},
+		emitSpec{
+			tmplFile: tableTemplateFile,
+			outFile:  "table.go",
+			data:     schemaData,
+		},
+		emitSpec{
+			tmplFile: hydrateTemplateFile,
+			outFile:  "hydrate.go",
+			data:     tableData,
+		},
+		emitSpec{
+			tmplFile: dehydrateTemplateFile,
+			outFile:  "dehydrate.go",
+			data:     tableData,
+		},
+		emitSpec{
+			tmplFile: relationTemplateFile,
+			outFile:  "relations.go",
+			data:     tableData,
+		},
+		emitSpec{
+			tmplFile: queryTemplateFile,
+			outFile:  "query.go",
+			data:     tableData,
+		},
 	)
-}
 
-// emitSchema renders schema definitions to schema.go.
-func (e *Emitter) emitSchema(
-	targetDir string,
-	schemas []*ast.Schema,
-) error {
-	data := struct {
-		PackageName string
-		Schemas     []*ast.Schema
-	}{
-		PackageName: e.PackageName,
-		Schemas:     schemas,
-	}
-	return e.renderTemplate(
-		schemaTemplateFile,
-		data,
-		filepath.Join(targetDir, "schema.go"),
-	)
-}
-
-// emitTable renders table column definitions to table.go.
-func (e *Emitter) emitTable(
-	targetDir string,
-	schemas []*ast.Schema,
-) error {
-	data := struct {
-		PackageName string
-		Schemas     []*ast.Schema
-	}{
-		PackageName: e.PackageName,
-		Schemas:     schemas,
-	}
-	return e.renderTemplate(
-		tableTemplateFile,
-		data,
-		filepath.Join(targetDir, "table.go"),
-	)
-}
-
-// emitHydrate renders hydrator methods to hydrate.go.
-func (e *Emitter) emitHydrate(
-	targetDir string,
-	tables []*ast.Table,
-) error {
-	data := struct {
-		PackageName string
-		Tables      []*ast.Table
-	}{
-		PackageName: e.PackageName,
-		Tables:      tables,
-	}
-	return e.renderTemplate(
-		hydrateTemplateFile,
-		data,
-		filepath.Join(targetDir, "hydrate.go"),
-	)
-}
-
-// emitDehydrate renders dehydrator methods to dehydrate.go.
-func (e *Emitter) emitDehydrate(
-	targetDir string,
-	tables []*ast.Table,
-) error {
-	data := struct {
-		PackageName string
-		Tables      []*ast.Table
-	}{
-		PackageName: e.PackageName,
-		Tables:      tables,
-	}
-	return e.renderTemplate(
-		dehydrateTemplateFile,
-		data,
-		filepath.Join(targetDir, "dehydrate.go"),
-	)
-}
-
-// emitRelations renders relation definitions to relations.go.
-func (e *Emitter) emitRelations(
-	targetDir string,
-	tables []*ast.Table,
-) error {
-	data := struct {
-		PackageName string
-		Tables      []*ast.Table
-	}{
-		PackageName: e.PackageName,
-		Tables:      tables,
-	}
-	return e.renderTemplate(
-		relationTemplateFile,
-		data,
-		filepath.Join(targetDir, "relations.go"),
-	)
-}
-
-// emitQuery renders query builder methods to query.go.
-func (e *Emitter) emitQuery(
-	targetDir string,
-	tables []*ast.Table,
-) error {
-	data := struct {
-		PackageName string
-		Tables      []*ast.Table
-	}{
-		PackageName: e.PackageName,
-		Tables:      tables,
-	}
-	return e.renderTemplate(
-		queryTemplateFile,
-		data,
-		filepath.Join(targetDir, "query.go"),
-	)
-}
-
-// emitEnums renders enum constants to enums.go if any exist in the schemas.
-func (e *Emitter) emitEnums(
-	targetDir string,
-	schemas []*ast.Schema,
-) error {
-	hasEnums := false
-	for _, sc := range schemas {
-		if len(sc.Enums) > 0 {
-			hasEnums = true
-			break
+	hasEnums := slices.ContainsFunc(sortedSchemas, func(sc *ast.Schema) bool {
+		return len(sc.Enums) > 0
+	})
+	if hasEnums {
+		specs = append(specs, emitSpec{
+			tmplFile: enumTemplateFile,
+			outFile:  "enums.go",
+			data:     schemaData,
+		})
+	} else {
+		err = os.Remove(filepath.Join(targetDir, "enums.go"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("failed to remove stale enums.go -> %w", err)
 		}
 	}
 
-	if !hasEnums {
-		return nil
+	for _, spec := range specs {
+		err = e.renderTemplate(
+			spec.tmplFile, spec.data,
+			filepath.Join(targetDir, spec.outFile),
+		)
+		if err != nil {
+			return err
+		}
 	}
 
-	data := struct {
-		PackageName string
-		Schemas     []*ast.Schema
-	}{
-		PackageName: e.PackageName,
-		Schemas:     schemas,
-	}
-	return e.renderTemplate(
-		enumTemplateFile,
-		data,
-		filepath.Join(targetDir, "enums.go"),
-	)
+	return nil
 }

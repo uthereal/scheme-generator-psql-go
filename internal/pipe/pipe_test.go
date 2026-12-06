@@ -9,28 +9,51 @@ import (
 	"github.com/uthereal/scheme-generator-psql-go/internal/pipe"
 )
 
-// TestPipe_Do verifies that the Do method correctly chains multi-parameter
-// functions to sequentially transform the internal value.
+func TestNewPipe(t *testing.T) {
+	t.Parallel()
+
+	t.Run("zero string value", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "", pipe.NewPipe("").Unwrap())
+	})
+
+	t.Run("zero int value", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 0, pipe.NewPipe(0).Unwrap())
+	})
+
+	t.Run("nil slice value", func(t *testing.T) {
+		t.Parallel()
+		var items []string
+		assert.Nil(t, pipe.NewPipe(items).Unwrap())
+	})
+}
+
 func TestPipe_Do(t *testing.T) {
-	t.Run("Trim prefix and suffix", func(t *testing.T) {
+	t.Parallel()
+
+	t.Run("trim prefix and suffix", func(t *testing.T) {
+		t.Parallel()
 		const input = "prefix_value_suffix"
 		const expected = "value"
 
-		p := pipe.NewPipe(input).
+		orig := pipe.NewPipe(input)
+		p := orig.
 			Do(strings.TrimPrefix, "prefix_").
 			Do(strings.TrimSuffix, "_suffix")
 
 		assert.Equal(t, expected, p.Unwrap())
+		assert.Equal(t, input, orig.Unwrap())
 	})
 
-	t.Run("Arithmetic operations", func(t *testing.T) {
+	t.Run("arithmetic operations", func(t *testing.T) {
+		t.Parallel()
 		const input = 10
 		const expected = 25
 
 		add := func(a int, b int) int {
 			return a + b
 		}
-
 		mul := func(a int, b int) int {
 			return a * b
 		}
@@ -44,23 +67,23 @@ func TestPipe_Do(t *testing.T) {
 	})
 }
 
-// TestPipe_DoUnary verifies that the DoUnary method correctly chains unary
-// functions to transform the internal value.
 func TestPipe_DoUnary(t *testing.T) {
-	t.Run("Unary string transformation", func(t *testing.T) {
-		p := pipe.NewPipe("hello").
-			DoUnary(strings.ToUpper)
+	t.Parallel()
+
+	t.Run("unary string transformation", func(t *testing.T) {
+		t.Parallel()
+		p := pipe.NewPipe("hello").DoUnary(strings.ToUpper)
 
 		assert.Equal(t, "HELLO", p.Unwrap())
 	})
 
-	t.Run("Unary int transformation", func(t *testing.T) {
+	t.Run("unary int transformation", func(t *testing.T) {
+		t.Parallel()
 		double := func(v int) int {
 			return v * 2
 		}
 
-		p := pipe.NewPipe(5).
-			DoUnary(double)
+		p := pipe.NewPipe(5).DoUnary(double)
 
 		assert.Equal(t, 10, p.Unwrap())
 	})

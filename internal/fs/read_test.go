@@ -1,7 +1,6 @@
 package fs_test
 
 import (
-	"errors"
 	"io/fs"
 	"testing"
 	"testing/fstest"
@@ -12,34 +11,12 @@ import (
 	internalfs "github.com/uthereal/scheme-generator-psql-go/internal/fs"
 )
 
-// errFS is a mock fs.FS implementation that triggers errors during Open.
-type errFS struct{}
-
-// Open implements the fs.FS interface for errFS.
-func (e *errFS) Open(name string) (fs.File, error) {
-	return nil, errors.New("open error")
-}
-
-// brokenFileFS delegates directory traversal to an underlying FS,
-// but fails when opening actual files.
-type brokenFileFS struct {
-	fs.FS
-}
-
-// Open intercepts file opens to return an error for non-directory paths.
-func (b *brokenFileFS) Open(name string) (fs.File, error) {
-	if name == "." {
-		return b.FS.Open(name)
-	}
-	return nil, errors.New("open failed for file")
-}
-
 func TestReadSQLFiles(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		fSys        fs.FS
 		wantContent string
-		wantErr     bool
 	}{
 		{
 			name: "multiple sql files sorted alphabetically",
@@ -54,16 +31,19 @@ func TestReadSQLFiles(t *testing.T) {
 					Data: []byte("CREATE TABLE nested ();"),
 				},
 			},
-			wantContent: "CREATE SCHEMA auth;\n" +
-				"CREATE TABLE users ();\n" +
-				"CREATE TABLE nested ();\n",
-			wantErr: false,
+			wantContent: "CREATE SCHEMA auth;\nCREATE TABLE users ();\nCREATE TABLE nested ();\n",
 		},
 		{
-			name: "ignores non-sql files and matches uppercase sql",
+			name: "ignores non-sql files, bak files, and sql directories",
 			fSys: fstest.MapFS{
 				"schema.SQL": &fstest.MapFile{
 					Data: []byte("CREATE SCHEMA main;"),
+				},
+				"dir.sql": &fstest.MapFile{
+					Mode: fs.ModeDir,
+				},
+				"backup.sql.bak": &fstest.MapFile{
+					Data: []byte("DROP TABLE bad;"),
 				},
 				"readme.md": &fstest.MapFile{
 					Data: []byte("# Schema Documentation"),
@@ -73,13 +53,26 @@ func TestReadSQLFiles(t *testing.T) {
 				},
 			},
 			wantContent: "CREATE SCHEMA main;\n",
-			wantErr:     false,
+		},
+		{
+			name: "empty zero byte sql file",
+			fSys: fstest.MapFS{
+				"empty.sql": &fstest.MapFile{Data: nil},
+			},
+			wantContent: "\n",
+		},
+		{
+			name: "sorts full paths lexicographically",
+			fSys: fstest.MapFS{
+				"001/init.sql": &fstest.MapFile{Data: []byte("SELECT 2;")},
+				"001.sql":      &fstest.MapFile{Data: []byte("SELECT 1;")},
+			},
+			wantContent: "SELECT 1;\nSELECT 2;\n",
 		},
 		{
 			name:        "empty filesystem",
 			fSys:        fstest.MapFS{},
 			wantContent: "",
-			wantErr:     false,
 		},
 		{
 			name: "filesystem with directories only",
@@ -92,13 +85,30 @@ func TestReadSQLFiles(t *testing.T) {
 				},
 			},
 			wantContent: "",
-			wantErr:     false,
 		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			content, err := internalfs.ReadSQLFiles(tt.fSys)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantContent, content)
+		})
+	}
+
+	errTests := []struct {
+		name        string
+		fSys        fs.FS
+		wantErr     error
+		errContains string
+	}{
 		{
 			name:        "filesystem walk error",
 			fSys:        &errFS{},
-			wantContent: "",
-			wantErr:     true,
+			wantErr:     errMockOpen,
+			errContains: "failed to walk sql directory",
 		},
 		{
 			name: "file content read error",
@@ -109,21 +119,20 @@ func TestReadSQLFiles(t *testing.T) {
 					},
 				},
 			},
-			wantContent: "",
-			wantErr:     true,
+			wantErr:     errMockFileOpen,
+			errContains: `failed to read sql file "test.sql"`,
 		},
 	}
 
-	for _, tt := range tests {
+	for _, tt := range errTests {
 		t.Run(tt.name, func(t *testing.T) {
-			content, err := internalfs.ReadSQLFiles(tt.fSys)
-			if tt.wantErr {
-				require.Error(t, err)
-				return
-			}
+			t.Parallel()
 
-			require.NoError(t, err)
-			assert.Equal(t, tt.wantContent, content)
+			content, err := internalfs.ReadSQLFiles(tt.fSys)
+			require.Error(t, err)
+			assert.Empty(t, content)
+			assert.ErrorIs(t, err, tt.wantErr)
+			assert.Contains(t, err.Error(), tt.errContains)
 		})
 	}
 }

@@ -14,6 +14,7 @@ import (
 )
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		ddl     string
@@ -31,7 +32,6 @@ func TestRun(t *testing.T) {
 				"enums.go",
 			},
 			verify: func(t *testing.T, outDir string) {
-				t.Helper()
 				modelsBytes, err := os.ReadFile(
 					filepath.Join(outDir, "models.go"),
 				)
@@ -87,7 +87,6 @@ func TestRun(t *testing.T) {
 				"hydrate.go", "dehydrate.go", "relations.go", "query.go",
 			},
 			verify: func(t *testing.T, outDir string) {
-				t.Helper()
 				relBytes, err := os.ReadFile(
 					filepath.Join(outDir, "relations.go"),
 				)
@@ -107,7 +106,6 @@ func TestRun(t *testing.T) {
 				"hydrate.go", "dehydrate.go", "relations.go", "query.go",
 			},
 			verify: func(t *testing.T, outDir string) {
-				t.Helper()
 				modelsBytes, err := os.ReadFile(
 					filepath.Join(outDir, "models.go"),
 				)
@@ -123,7 +121,7 @@ func TestRun(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(
 					t, string(schemaBytes),
-					"Nexus struct {\n\t\tUser struct {",
+					"type schemaNamespaceNexus struct {\n\tUser schemaTableNexusUser",
 				)
 				assert.Contains(
 					t, string(schemaBytes), "column.UUIDColumn[NexusUser]",
@@ -140,26 +138,25 @@ func TestRun(t *testing.T) {
 				"enums.go",
 			},
 			verify: func(t *testing.T, outDir string) {
-				t.Helper()
 				enumsBytes, err := os.ReadFile(
 					filepath.Join(outDir, "enums.go"),
 				)
 				require.NoError(t, err)
 				enumsStr := string(enumsBytes)
 				assert.Contains(
-					t, enumsStr, "type FranchiseInquiryStatus string",
+					t, enumsStr, "type NexusFranchiseInquiryStatus string",
 				)
 				assert.Contains(
 					t, enumsStr,
-					`const FranchiseInquiryStatusPending FranchiseInquiryStatus = "pending"`,
+					`const NexusFranchiseInquiryStatusPending NexusFranchiseInquiryStatus = "pending"`,
 				)
 				assert.Contains(
 					t, enumsStr,
-					`const FranchiseInquiryStatusContacted FranchiseInquiryStatus = "contacted"`,
+					"const NexusFranchiseInquiryStatusContacted = NexusFranchiseInquiryStatus(\n\t\"contacted\",\n)",
 				)
 				assert.Contains(
 					t, enumsStr,
-					`const FranchiseInquiryStatusArchived FranchiseInquiryStatus = "archived"`,
+					"const NexusFranchiseInquiryStatusArchived = NexusFranchiseInquiryStatus(\n\t\"archived\",\n)",
 				)
 			},
 		},
@@ -172,7 +169,6 @@ func TestRun(t *testing.T) {
 				"hydrate.go", "dehydrate.go", "relations.go", "query.go",
 			},
 			verify: func(t *testing.T, outDir string) {
-				t.Helper()
 				modelsBytes, err := os.ReadFile(
 					filepath.Join(outDir, "models.go"),
 				)
@@ -194,7 +190,6 @@ func TestRun(t *testing.T) {
 				"hydrate.go", "dehydrate.go", "relations.go", "query.go",
 			},
 			verify: func(t *testing.T, outDir string) {
-				t.Helper()
 				modelsBytes, err := os.ReadFile(
 					filepath.Join(outDir, "models.go"),
 				)
@@ -220,61 +215,88 @@ func TestRun(t *testing.T) {
 				)
 				require.NoError(t, err)
 				relStr := string(relBytes)
-				assert.Contains(t, relStr, "NewPublicPostQuery(db)")
-				assert.Contains(t, relStr, "NewPublicUserQuery(db)")
+				assert.Contains(
+					t, relStr, "ChildQueryFactory: NewPublicPostQuery",
+				)
+				assert.Contains(
+					t, relStr, "ChildQueryFactory: NewPublicUserQuery",
+				)
+			},
+		},
+		{
+			name:    "empty schema and zero-column table",
+			ddl:     `CREATE TABLE empty_tbl ();`,
+			pkgName: "models",
+			files: []string{
+				"models.go", "mutator.go", "schema.go", "table.go",
+				"hydrate.go", "dehydrate.go", "relations.go", "query.go",
+			},
+			verify: func(t *testing.T, outDir string) {
+				modelsBytes, err := os.ReadFile(
+					filepath.Join(outDir, "models.go"),
+				)
+				require.NoError(t, err)
+				assert.Contains(t, string(modelsBytes), "type PublicEmptyTbl")
 			},
 		},
 	}
 
 	errTests := []struct {
-		name         string
-		fSys         fs.FS
-		opts         generator.Options
-		wantErr      error
-		wantContains string
+		name           string
+		fSys           fs.FS
+		pkgName        string
+		emptyOutputDir bool
+		wantErr        error
+		wantContains   string
+		checkUntouched bool
 	}{
 		{
-			name: "nil filesystem",
-			fSys: nil,
-			opts: generator.Options{
-				PackageName: "models",
-				OutputDir:   t.TempDir(),
-			},
+			name:    "nil filesystem",
+			fSys:    nil,
+			pkgName: "models",
 			wantErr: generator.ErrNilFS,
 		},
 		{
-			name: "empty package name",
-			fSys: fstest.MapFS{},
-			opts: generator.Options{
-				PackageName: "",
-				OutputDir:   t.TempDir(),
-			},
+			name:    "empty package name",
+			fSys:    fstest.MapFS{},
+			pkgName: "",
 			wantErr: generator.ErrEmptyPackageName,
 		},
 		{
-			name: "empty output dir",
-			fSys: fstest.MapFS{},
-			opts: generator.Options{
-				PackageName: "models",
-				OutputDir:   "",
-			},
-			wantErr: generator.ErrEmptyOutputDir,
+			name:           "empty output dir",
+			fSys:           fstest.MapFS{},
+			pkgName:        "models",
+			emptyOutputDir: true,
+			wantErr:        generator.ErrEmptyOutputDir,
 		},
 		{
 			name: "invalid sql syntax",
 			fSys: fstest.MapFS{
 				"bad.sql": &fstest.MapFile{Data: []byte("NOT VALID SQL;")},
 			},
-			opts: generator.Options{
-				PackageName: "models",
-				OutputDir:   t.TempDir(),
-			},
-			wantContains: "failed to parse DDL",
+			pkgName:        "models",
+			wantContains:   "failed to parse DDL",
+			checkUntouched: true,
+		},
+		{
+			name:           "filesystem read error",
+			fSys:           failingFS{},
+			pkgName:        "models",
+			wantContains:   "failed to read SQL files",
+			checkUntouched: true,
+		},
+		{
+			name:           "invalid package name fails emitter",
+			fSys:           fstest.MapFS{},
+			pkgName:        "invalid package!",
+			wantContains:   "failed to emit schemas",
+			checkUntouched: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			outDir := t.TempDir()
 			fSys := fstest.MapFS{
 				"schema.sql": &fstest.MapFile{Data: []byte(tt.ddl)},
@@ -287,6 +309,14 @@ func TestRun(t *testing.T) {
 			err := generator.Run(fSys, opts)
 			require.NoError(t, err)
 
+			entries, err := os.ReadDir(outDir)
+			require.NoError(t, err)
+			gotNames := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				gotNames = append(gotNames, entry.Name())
+			}
+			assert.ElementsMatch(t, tt.files, gotNames)
+
 			assertLineLength(t, outDir, tt.files)
 			assertNoStructTags(t, filepath.Join(outDir, "models.go"))
 			tt.verify(t, outDir)
@@ -295,8 +325,22 @@ func TestRun(t *testing.T) {
 
 	for _, tt := range errTests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := generator.Run(tt.fSys, tt.opts)
+			t.Parallel()
+
+			outDir := ""
+			if !tt.emptyOutputDir {
+				outDir = filepath.Join(t.TempDir(), "out")
+			}
+			opts := generator.Options{
+				PackageName: tt.pkgName,
+				OutputDir:   outDir,
+			}
+
+			err := generator.Run(tt.fSys, opts)
 			require.Error(t, err)
+			if tt.checkUntouched {
+				assert.NoDirExists(t, outDir)
+			}
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
 				return
@@ -304,4 +348,130 @@ func TestRun(t *testing.T) {
 			assert.ErrorContains(t, err, tt.wantContains)
 		})
 	}
+
+	t.Run("empty filesystem generates boilerplate", func(t *testing.T) {
+		t.Parallel()
+
+		outDir := t.TempDir()
+		err := generator.Run(fstest.MapFS{}, generator.Options{
+			PackageName: "emptydb",
+			OutputDir:   outDir,
+		})
+		require.NoError(t, err)
+		assertLineLength(t, outDir, []string{
+			"models.go", "mutator.go", "schema.go", "table.go",
+			"hydrate.go", "dehydrate.go", "relations.go", "query.go",
+		})
+	})
+
+	t.Run("multi-file alphabetical sql ordering", func(t *testing.T) {
+		t.Parallel()
+
+		outDir := t.TempDir()
+		fSys := fstest.MapFS{
+			"02_alter.sql": &fstest.MapFile{
+				Data: []byte(
+					`ALTER TABLE items ADD COLUMN title TEXT NOT NULL;`,
+				),
+			},
+			"01_init.sql": &fstest.MapFile{
+				Data: []byte(`CREATE TABLE items (id INT PRIMARY KEY);`),
+			},
+		}
+		err := generator.Run(fSys, generator.Options{
+			PackageName: "ordereddb",
+			OutputDir:   outDir,
+		})
+		require.NoError(t, err)
+		raw, err := os.ReadFile(filepath.Join(outDir, "models.go"))
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), "Title string")
+	})
+
+	t.Run("blocked output dir fails directory creation", func(t *testing.T) {
+		t.Parallel()
+
+		blocker := filepath.Join(t.TempDir(), "blocker")
+		err := os.WriteFile(blocker, []byte("x"), 0o644)
+		require.NoError(t, err)
+
+		err = generator.Run(fstest.MapFS{}, generator.Options{
+			PackageName: "models",
+			OutputDir:   filepath.Join(blocker, "models"),
+		})
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "failed to create output directory")
+	})
+
+	t.Run("blocked output file fails copy", func(t *testing.T) {
+		t.Parallel()
+
+		outDir := t.TempDir()
+		err := os.MkdirAll(filepath.Join(outDir, "models.go"), 0o755)
+		require.NoError(t, err)
+
+		err = generator.Run(fstest.MapFS{}, generator.Options{
+			PackageName: "models",
+			OutputDir:   outDir,
+		})
+		require.Error(t, err)
+		assert.ErrorContains(
+			t, err, "failed to copy staged files to output directory",
+		)
+	})
+
+	t.Run("removes stale enums.go when regenerated without enums", func(
+		t *testing.T,
+	) {
+		t.Parallel()
+
+		outDir := t.TempDir()
+		withEnumFS := fstest.MapFS{
+			"01_init.sql": &fstest.MapFile{
+				Data: []byte(`
+					CREATE TYPE status AS ENUM ('active');
+					CREATE TABLE items (id BIGINT PRIMARY KEY, s status);
+				`),
+			},
+		}
+		err := generator.Run(withEnumFS, generator.Options{
+			PackageName: "models",
+			OutputDir:   outDir,
+		})
+		require.NoError(t, err)
+		assert.FileExists(t, filepath.Join(outDir, "enums.go"))
+
+		noEnumFS := fstest.MapFS{
+			"01_init.sql": &fstest.MapFile{
+				Data: []byte(`CREATE TABLE items (id BIGINT PRIMARY KEY);`),
+			},
+		}
+		err = generator.Run(noEnumFS, generator.Options{
+			PackageName: "models",
+			OutputDir:   outDir,
+		})
+		require.NoError(t, err)
+		assert.NoFileExists(t, filepath.Join(outDir, "enums.go"))
+		raw, err := os.ReadFile(filepath.Join(outDir, "models.go"))
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "PublicStatus")
+	})
+
+	t.Run("stale enums.go removal failure returns error", func(t *testing.T) {
+		t.Parallel()
+
+		outDir := t.TempDir()
+		staleDir := filepath.Join(outDir, "enums.go")
+		require.NoError(t, os.MkdirAll(staleDir, 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(staleDir, "keep"), []byte("x"), 0o644,
+		))
+
+		err := generator.Run(fstest.MapFS{}, generator.Options{
+			PackageName: "models",
+			OutputDir:   outDir,
+		})
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "failed to remove stale enums.go")
+	})
 }

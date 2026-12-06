@@ -1,19 +1,17 @@
 package ast
 
-// ForeignKey represents an intermediate foreign key state.
-// It now references columns directly.
+// ForeignKey represents a foreign key constraint referencing target columns.
 type ForeignKey struct {
 	Name       string
-	FkColumns  []*Column
+	FKColumns  []*Column
 	RefTable   *Table
 	RefSchema  *Schema
 	RefColumns []*Column
 }
 
-// FkColumnNames returns a slice of column names from the foreign key
-// columns.
-func (fk *ForeignKey) FkColumnNames() []string {
-	return ColumnNames(fk.FkColumns)
+// FKColumnNames returns a slice of column names from the foreign key columns.
+func (fk *ForeignKey) FKColumnNames() []string {
+	return ColumnNames(fk.FKColumns)
 }
 
 // RefColumnNames returns a slice of column names from the foreign key

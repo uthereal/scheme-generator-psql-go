@@ -9,6 +9,7 @@ import (
 )
 
 func TestUniqueConstraint_ColumnNames(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		uc   ast.UniqueConstraint
@@ -31,10 +32,17 @@ func TestUniqueConstraint_ColumnNames(t *testing.T) {
 			},
 			want: []string{},
 		},
+		{
+			name: "nil unique columns",
+			uc:   ast.UniqueConstraint{},
+			want: []string{},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, tt.uc.ColumnNames())
 		})
 	}

@@ -15,14 +15,17 @@ var Dehydrate = struct {
 		) ([]string, []any) {
 			var cols []string
 			var vals []any
+			{{- if and $tbl.Columns $tbl.Schema }}
+			tbl := Schema.{{ $tbl.Schema.ToGoPascalName }}.{{ $tName }}
 			{{- range $tbl.Columns }}
 				if mutator.{{ .ToGoPascalName }}.IsSet {
 					cols = append(
 						cols,
-						Schema.{{ $tbl.Schema.ToGoPascalName }}.{{ $tName }}.{{ .ToGoPascalName }}.ColumnName(),
+						tbl.{{ .ToGoPascalName }}.ColumnName(),
 					)
 					vals = append(vals, mutator.{{ .ToGoPascalName }}.Value)
 				}
+			{{- end }}
 			{{- end }}
 			return cols, vals
 		},

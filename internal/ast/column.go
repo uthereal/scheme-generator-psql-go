@@ -16,32 +16,31 @@ type ColumnCustomType int
 type Column struct {
 	Name       string
 	Type       string
+	TypeSchema string
 	CustomType ColumnCustomType
+	Enum       *Enum
 	IsNullable bool
 	IsArray    bool
 	Default    *string
 }
 
-// ColumnTypeDefinition defines the model type and the query column formatter
+// queryColumnFunc formats the query column type expression for a column.
+type queryColumnFunc func(
+	modelName string, col *Column, modelType string,
+) string
+
+// columnTypeDefinition defines the model type and the query column formatter
 // for a PostgreSQL data type.
-type ColumnTypeDefinition struct {
+type columnTypeDefinition struct {
 	ModelType       string
-	QueryColumnFunc func(
-		modelName string,
-		col *Column,
-		modelType string,
-	) string
+	QueryColumnFunc queryColumnFunc
 }
 
-// CustomTypeDefinition defines model type generation and query column
+// customTypeDefinition defines model type generation and query column
 // formatting for user-defined PostgreSQL custom types.
-type CustomTypeDefinition struct {
+type customTypeDefinition struct {
 	ModelTypeFunc   func(col *Column) string
-	QueryColumnFunc func(
-		modelName string,
-		col *Column,
-		modelType string,
-	) string
+	QueryColumnFunc queryColumnFunc
 }
 
 // CustomNone indicates a standard built-in column type.
@@ -54,14 +53,23 @@ const CustomEnum ColumnCustomType = 1
 const CustomDomain ColumnCustomType = 2
 
 // pgTypeToModelTypeFallback is the fallback Go type when no mapping is found.
-var pgTypeToModelTypeFallback = "string"
+const pgTypeToModelTypeFallback = "string"
 
-// mapCustomTypeToCustomTypeDefinition maps ColumnCustomType identifiers to
-// their CustomTypeDefinition.
-var mapCustomTypeToCustomTypeDefinition = map[ColumnCustomType]CustomTypeDefinition{
+// maxInlineColumnLen is the maximum length of a single-line column type
+// expression before wrapping type arguments across lines.
+const maxInlineColumnLen = 60
+
+// schemaFieldOverhead is the column width of 3 tabs (12), ": " (2), and "{" (1)
+// around a column field initialization in generated schema.go files.
+const schemaFieldOverhead = 15
+
+// mapCustomTypeToDef maps ColumnCustomType identifiers to their definitions.
+var mapCustomTypeToDef = map[ColumnCustomType]customTypeDefinition{
 	CustomEnum: {
-
 		ModelTypeFunc: func(col *Column) string {
+			if col.Enum != nil {
+				return col.Enum.ToGoPascalName()
+			}
 			return strcase.ToGoPascal(col.Type)
 		},
 		QueryColumnFunc: formatTypedColumn("StringColumn"),
@@ -75,12 +83,12 @@ var mapCustomTypeToCustomTypeDefinition = map[ColumnCustomType]CustomTypeDefinit
 }
 
 // mapPgTypeToColumnTypeDefinition maps PostgreSQL type names to their
-// ColumnTypeDefinition.
-var mapPgTypeToColumnTypeDefinition = map[string]ColumnTypeDefinition{
+// columnTypeDefinition.
+var mapPgTypeToColumnTypeDefinition = map[string]columnTypeDefinition{
 	// UUID
 	"uuid": {
 		ModelType:       "uuid.UUID",
-		QueryColumnFunc: formatUUIDColumn,
+		QueryColumnFunc: formatSingleParamColumn("UUIDColumn"),
 	},
 
 	// Numeric
@@ -102,6 +110,10 @@ var mapPgTypeToColumnTypeDefinition = map[string]ColumnTypeDefinition{
 	},
 	"float8": {
 		ModelType:       "float64",
+		QueryColumnFunc: formatTypedColumn("NumericColumn"),
+	},
+	"int": {
+		ModelType:       "int32",
 		QueryColumnFunc: formatTypedColumn("NumericColumn"),
 	},
 	"int2": {
@@ -128,6 +140,18 @@ var mapPgTypeToColumnTypeDefinition = map[string]ColumnTypeDefinition{
 		ModelType:       "int32",
 		QueryColumnFunc: formatTypedColumn("NumericColumn"),
 	},
+	"serial2": {
+		ModelType:       "int16",
+		QueryColumnFunc: formatTypedColumn("NumericColumn"),
+	},
+	"serial4": {
+		ModelType:       "int32",
+		QueryColumnFunc: formatTypedColumn("NumericColumn"),
+	},
+	"serial8": {
+		ModelType:       "int64",
+		QueryColumnFunc: formatTypedColumn("NumericColumn"),
+	},
 	"smallint": {
 		ModelType:       "int16",
 		QueryColumnFunc: formatTypedColumn("NumericColumn"),
@@ -150,6 +174,14 @@ var mapPgTypeToColumnTypeDefinition = map[string]ColumnTypeDefinition{
 		ModelType:       "string",
 		QueryColumnFunc: formatTypedColumn("StringColumn"),
 	},
+	"character": {
+		ModelType:       "string",
+		QueryColumnFunc: formatTypedColumn("StringColumn"),
+	},
+	"character varying": {
+		ModelType:       "string",
+		QueryColumnFunc: formatTypedColumn("StringColumn"),
+	},
 	"text": {
 		ModelType:       "string",
 		QueryColumnFunc: formatTypedColumn("StringColumn"),
@@ -165,8 +197,12 @@ var mapPgTypeToColumnTypeDefinition = map[string]ColumnTypeDefinition{
 		QueryColumnFunc: formatTypedColumn("TimestampColumn"),
 	},
 	"time": {
-		ModelType:       "time.Time",
-		QueryColumnFunc: formatTypedColumn("TimestampColumn"),
+		ModelType:       "pgtype.Time",
+		QueryColumnFunc: formatTypedColumn("Column"),
+	},
+	"time without time zone": {
+		ModelType:       "pgtype.Time",
+		QueryColumnFunc: formatTypedColumn("Column"),
 	},
 	"time with time zone": {
 		ModelType:       "time.Time",
@@ -258,7 +294,7 @@ var mapPgTypeToColumnTypeDefinition = map[string]ColumnTypeDefinition{
 	},
 	"bytea": {
 		ModelType:       "[]byte",
-		QueryColumnFunc: formatByteColumn,
+		QueryColumnFunc: formatSingleParamColumn("ByteColumn"),
 	},
 
 	// Network & System IDs
@@ -315,57 +351,56 @@ var mapPgTypeToColumnTypeDefinition = map[string]ColumnTypeDefinition{
 		QueryColumnFunc: formatTypedColumn("Column"),
 	},
 	"money": {
-		ModelType:       "pgtype.Money",
-		QueryColumnFunc: formatTypedColumn("Column"),
+		ModelType:       "string",
+		QueryColumnFunc: formatTypedColumn("StringColumn"),
 	},
 }
 
-// formatUUIDColumn formats a single-type-parameter UUIDColumn definition.
-func formatUUIDColumn(
-	modelName string,
-	col *Column,
-	_ string,
-) string {
-	colType := "UUIDColumn"
-	if col.IsNullable {
-		colType = "NullableUUIDColumn"
+// formatSingleParamColumn returns a formatter closure for single-type-parameter
+// query columns such as UUIDColumn and ByteColumn.
+func formatSingleParamColumn(baseColType string) queryColumnFunc {
+	return func(modelName string, col *Column, _ string) string {
+		colType := baseColType
+		if col.IsNullable {
+			colType = "Nullable" + baseColType
+		}
+		return fmt.Sprintf("column.%s[%s]", colType, modelName)
 	}
-	return fmt.Sprintf("column.%s[%s]", colType, modelName)
 }
 
-// formatByteColumn formats a single-type-parameter ByteColumn definition.
-func formatByteColumn(
-	modelName string,
-	col *Column,
-	_ string,
+// formatTwoParamColumn formats a 2-type-parameter column expression, wrapping
+// type arguments across lines when the inline form would exceed 80 columns in
+// generated schema files or maxInlineColumnLen.
+func formatTwoParamColumn(
+	colType string, modelName string, elemType string, colFieldLen int,
 ) string {
-	colType := "ByteColumn"
-	if col.IsNullable {
-		colType = "NullableByteColumn"
+	inline := fmt.Sprintf("column.%s[%s, %s]", colType, modelName, elemType)
+	if len(inline) <= maxInlineColumnLen &&
+		schemaFieldOverhead+colFieldLen+len(inline) <= 80 {
+		return inline
 	}
-	return fmt.Sprintf("column.%s[%s]", colType, modelName)
+	return fmt.Sprintf(
+		"column.%s[\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t]",
+		colType, modelName, elemType,
+	)
 }
 
 // formatTypedColumn returns a formatter closure for strongly typed query
 // column representations.
-func formatTypedColumn(
-	baseColType string,
-) func(modelName string, col *Column, modelType string) string {
+func formatTypedColumn(baseColType string) queryColumnFunc {
 	return func(modelName string, col *Column, modelType string) string {
 		colType := baseColType
 		if col.IsNullable {
 			switch baseColType {
-			case "NumericColumn", "StringColumn", "JSONColumn", "GeoColumn", "IntervalColumn":
+			case "NumericColumn", "StringColumn", "JSONColumn",
+				"GeoColumn", "IntervalColumn":
 				colType = "Nullable" + baseColType
 			default:
 				colType = "NullableColumn"
 			}
 		}
-		return fmt.Sprintf(
-			"column.%s[%s, %s]",
-			colType,
-			modelName,
-			modelType,
+		return formatTwoParamColumn(
+			colType, modelName, modelType, len(col.ToGoPascalName()),
 		)
 	}
 }
@@ -376,26 +411,20 @@ func formatArrayColumn(modelName string, col *Column) string {
 	if col.IsNullable {
 		colType = "Nullable" + colType
 	}
-	elemCol := &Column{
-		Name:       col.Name,
-		Type:       col.Type,
-		CustomType: col.CustomType,
-	}
-	return fmt.Sprintf(
-		"column.%s[%s, %s]",
-		colType,
-		modelName,
-		elemCol.ToModelType(),
+	elemType, _ := col.typeDefinition()
+	return formatTwoParamColumn(
+		colType, modelName, elemType, len(col.ToGoPascalName()),
 	)
 }
 
+// isSliceType reports whether modelType has reference/slice semantics.
+func isSliceType(modelType string) bool {
+	return strings.HasPrefix(modelType, "[]") || modelType == "net.HardwareAddr"
+}
+
 // typeDefinition resolves the base model type and query column formatter.
-func (c *Column) typeDefinition() (
-	string,
-	func(string, *Column, string) string,
-) {
-	customDef, okCustomDef :=
-		mapCustomTypeToCustomTypeDefinition[c.CustomType]
+func (c *Column) typeDefinition() (string, queryColumnFunc) {
+	customDef, okCustomDef := mapCustomTypeToDef[c.CustomType]
 	if okCustomDef {
 		return customDef.ModelTypeFunc(c), customDef.QueryColumnFunc
 	}
@@ -407,11 +436,6 @@ func (c *Column) typeDefinition() (
 	}
 
 	return pgTypeToModelTypeFallback, formatTypedColumn("Column")
-}
-
-// isSliceType returns true if the resolved Go type has reference/slice semantics.
-func isSliceType(modelType string) bool {
-	return strings.HasPrefix(modelType, "[]") || modelType == "net.HardwareAddr"
 }
 
 // ToModelType returns the Go type representation for model and mutator fields.

@@ -5,83 +5,52 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/uthereal/scheme-runtime-psql-go/pkg/orm/column"
 	"github.com/uthereal/scheme-runtime-psql-go/pkg/orm/relation"
 )
+{{- range $sc := .Schemas }}
+
+type schemaNamespace{{ $sc.ToGoPascalName }} struct {
+	{{- range $tbl := $sc.SortedTables }}
+		{{ $tbl.ToGoTableName }} schemaTable{{ $tbl.ToGoModelName }}
+	{{- end }}
+}
+{{- range $tbl := $sc.SortedTables }}
+{{- $mName := $tbl.ToGoModelName }}
+
+type schemaTable{{ $mName }} struct {
+	{{- range $col := $tbl.Columns }}
+		{{ $col.ToGoPascalName }} {{ $col.ToQueryColumnType $mName }}
+	{{- end }}
+	{{- range $rel := $tbl.BelongsTo }}
+		{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
+	{{- end }}
+	{{- range $rel := $tbl.HasOne }}
+		{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
+	{{- end }}
+	{{- range $rel := $tbl.HasMany }}
+		{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
+	{{- end }}
+	{{- range $rel := $tbl.BelongsToMany }}
+		{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
+	{{- end }}
+}
+{{- end }}
+{{- end }}
 
 // Schema defines the type-safe column schema metadata.
 var Schema = struct {
 	{{- range $sc := .Schemas }}
-		{{ $sc.ToGoPascalName }} struct {
-			{{- range $tbl := $sc.SortedTables }}
-				{{- $mName := $tbl.ToGoModelName }}
-				{{- $tName := $tbl.ToGoTableName }}
-				{{ $tName }} struct {
-					{{- range $col := $tbl.Columns }}
-						{{ $col.ToGoPascalName }} {{ $col.ToQueryColumnType $mName }}
-					{{- end }}
-					{{- range $rel := $tbl.BelongsTo }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-					{{- range $rel := $tbl.HasOne }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-					{{- range $rel := $tbl.HasMany }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-					{{- range $rel := $tbl.BelongsToMany }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-				}
-			{{- end }}
-		}
+		{{ $sc.ToGoPascalName }} schemaNamespace{{ $sc.ToGoPascalName }}
 	{{- end }}
 }{
 	{{- range $sc := .Schemas }}
-		{{ $sc.ToGoPascalName }}: struct {
+		{{ $sc.ToGoPascalName }}: schemaNamespace{{ $sc.ToGoPascalName }}{
 			{{- range $tbl := $sc.SortedTables }}
 				{{- $mName := $tbl.ToGoModelName }}
-				{{- $tName := $tbl.ToGoTableName }}
-				{{ $tName }} struct {
-					{{- range $col := $tbl.Columns }}
-						{{ $col.ToGoPascalName }} {{ $col.ToQueryColumnType $mName }}
-					{{- end }}
-					{{- range $rel := $tbl.BelongsTo }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-					{{- range $rel := $tbl.HasOne }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-					{{- range $rel := $tbl.HasMany }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-					{{- range $rel := $tbl.BelongsToMany }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-				}
-			{{- end }}
-		}{
-			{{- range $tbl := $sc.SortedTables }}
-				{{- $mName := $tbl.ToGoModelName }}
-				{{- $tName := $tbl.ToGoTableName }}
-				{{ $tName }}: struct {
-					{{- range $col := $tbl.Columns }}
-						{{ $col.ToGoPascalName }} {{ $col.ToQueryColumnType $mName }}
-					{{- end }}
-					{{- range $rel := $tbl.BelongsTo }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-					{{- range $rel := $tbl.HasOne }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-					{{- range $rel := $tbl.HasMany }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-					{{- range $rel := $tbl.BelongsToMany }}
-						{{ $rel.FieldName }} {{ $rel.ToQueryRelationType }}
-					{{- end }}
-				}{
+				{{ $tbl.ToGoTableName }}: schemaTable{{ $mName }}{
 					{{- range $col := $tbl.Columns }}
 						{{ $col.ToGoPascalName }}: {{ $col.ToQueryColumnType $mName }}{
 							Name: {{ printf "%q" $col.Name }},

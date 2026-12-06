@@ -1,13 +1,13 @@
 package {{ .PackageName }}
 {{- range $sc := .Schemas }}
-	{{- range $enumName, $enum := $sc.Enums }}
+	{{- range $enum := $sc.SortedEnums }}
 		{{- $goEnumName := $enum.ToGoPascalName }}
 
 		// {{ $goEnumName }} represents an enum.
 		type {{ $goEnumName }} string
 
-		{{- range $val := $enum.Values }}
-			const {{ $goEnumName }}{{ $enum.ValueToGoPascalName $val }} {{ $goEnumName }} = {{ printf "%q" $val }}
+		{{- range $decl := $enum.FormatConsts }}
+			{{ $decl }}
 		{{- end }}
 	{{- end }}
 {{- end }}

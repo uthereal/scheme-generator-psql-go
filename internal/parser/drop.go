@@ -3,16 +3,16 @@ package parser
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/pganalyze/pg_query_go/v6"
 
 	"github.com/uthereal/scheme-generator-psql-go/internal/ast"
 )
 
-// dropSchema removes a schema from PostgresAccumulator.
-func (p *PostgresAccumulator) dropSchema(
-	stmt *pg_query.Node_DropStmt,
-) error {
+// dropSchema removes a schema from PostgresAccumulator and cleans up dangling
+// foreign keys pointing into the dropped schema.
+func (p *PostgresAccumulator) dropSchema(stmt *pg_query.Node_DropStmt) error {
 	for _, objNode := range stmt.DropStmt.Objects {
 		if objNode == nil {
 			continue
@@ -32,32 +32,21 @@ func (p *PostgresAccumulator) dropSchema(
 		}
 
 		delete(p.mapSchemaNameToSchema, schemaName)
+		p.removeForeignKeysToSchema(schemaName)
 	}
 
 	return nil
 }
 
-// dropTable removes a table from its schema.
-func (p *PostgresAccumulator) dropTable(
-	stmt *pg_query.Node_DropStmt,
-) error {
+// dropTable removes a table from its schema and cleans up dangling foreign keys
+// pointing to the dropped table.
+func (p *PostgresAccumulator) dropTable(stmt *pg_query.Node_DropStmt) error {
 	for _, objNode := range stmt.DropStmt.Objects {
 		if objNode == nil {
 			continue
 		}
 
-		names := pgQueryObjectToStrings(objNode)
-		scName := defaultSchemaName
-		tblName := ""
-
-		switch true {
-		case len(names) == 1:
-			tblName = names[0]
-		case len(names) > 1:
-			scName = names[0]
-			tblName = names[1]
-		}
-
+		scName, tblName := splitSchemaAndName(pgQueryObjectToStrings(objNode))
 		if tblName == "" {
 			continue
 		}
@@ -67,11 +56,7 @@ func (p *PostgresAccumulator) dropTable(
 			if stmt.DropStmt.MissingOk {
 				continue
 			}
-			return fmt.Errorf(
-				"table '%s.%s' does not exist",
-				scName,
-				tblName,
-			)
+			return fmt.Errorf("table '%s.%s' does not exist", scName, tblName)
 		}
 
 		_, exists = schema.Tables[tblName]
@@ -79,40 +64,24 @@ func (p *PostgresAccumulator) dropTable(
 			if stmt.DropStmt.MissingOk {
 				continue
 			}
-			return fmt.Errorf(
-				"table '%s.%s' does not exist",
-				scName,
-				tblName,
-			)
+			return fmt.Errorf("table '%s.%s' does not exist", scName, tblName)
 		}
 
 		delete(schema.Tables, tblName)
+		p.removeForeignKeysToTable(scName, tblName)
 	}
 
 	return nil
 }
 
 // dropEnum removes an enum type from its schema.
-func (p *PostgresAccumulator) dropEnum(
-	stmt *pg_query.Node_DropStmt,
-) error {
+func (p *PostgresAccumulator) dropEnum(stmt *pg_query.Node_DropStmt) error {
 	for _, objNode := range stmt.DropStmt.Objects {
 		if objNode == nil {
 			continue
 		}
 
-		names := pgQueryObjectToStrings(objNode)
-		scName := defaultSchemaName
-		typeName := ""
-
-		switch true {
-		case len(names) == 1:
-			typeName = names[0]
-		case len(names) > 1:
-			scName = names[0]
-			typeName = names[1]
-		}
-
+		scName, typeName := splitSchemaAndName(pgQueryObjectToStrings(objNode))
 		if typeName == "" {
 			continue
 		}
@@ -122,11 +91,15 @@ func (p *PostgresAccumulator) dropEnum(
 			if stmt.DropStmt.MissingOk {
 				continue
 			}
-			return fmt.Errorf(
-				"enum '%s.%s' does not exist",
-				scName,
-				typeName,
-			)
+			return fmt.Errorf("enum '%s.%s' does not exist", scName, typeName)
+		}
+
+		_, exists = schema.Enums[typeName]
+		if !exists {
+			if stmt.DropStmt.MissingOk {
+				continue
+			}
+			return fmt.Errorf("enum '%s.%s' does not exist", scName, typeName)
 		}
 
 		delete(schema.Enums, typeName)
@@ -136,29 +109,8 @@ func (p *PostgresAccumulator) dropEnum(
 }
 
 // dropCast returns an error as DROP CAST is not supported.
-func (p *PostgresAccumulator) dropCast(
-	stmt *pg_query.Node_DropStmt,
-) error {
+func (p *PostgresAccumulator) dropCast(_ *pg_query.Node_DropStmt) error {
 	return errors.New("drop cast is not supported")
-}
-
-// dropColumn returns an error as DROP COLUMN is only supported via ALTER TABLE.
-func (p *PostgresAccumulator) dropColumn(
-	stmt *pg_query.Node_DropStmt,
-) error {
-	return errors.New(
-		"drop column is not supported as a top-level statement",
-	)
-}
-
-// dropConstraint returns an error as DROP CONSTRAINT is only supported via
-// ALTER TABLE.
-func (p *PostgresAccumulator) dropConstraint(
-	stmt *pg_query.Node_DropStmt,
-) error {
-	return errors.New(
-		"drop constraint is not supported as a top-level statement",
-	)
 }
 
 // dropIndex removes a matching unique constraint by index name from any table
@@ -169,17 +121,7 @@ func (p *PostgresAccumulator) dropIndex(stmt *pg_query.Node_DropStmt) error {
 			continue
 		}
 
-		names := pgQueryObjectToStrings(objNode)
-		scName := defaultSchemaName
-		idxName := ""
-
-		switch true {
-		case len(names) == 1:
-			idxName = names[0]
-		case len(names) > 1:
-			scName = names[0]
-			idxName = names[1]
-		}
+		scName, idxName := splitSchemaAndName(pgQueryObjectToStrings(objNode))
 		if idxName == "" {
 			continue
 		}
@@ -193,18 +135,52 @@ func (p *PostgresAccumulator) dropIndex(stmt *pg_query.Node_DropStmt) error {
 		}
 
 		for _, tbl := range schema.Tables {
-			filtered := make(
-				[]*ast.UniqueConstraint, 0, len(tbl.UniqueConstraints),
+			tbl.UniqueConstraints = slices.DeleteFunc(
+				tbl.UniqueConstraints,
+				func(uc *ast.UniqueConstraint) bool {
+					return uc.Name == idxName
+				},
 			)
-			for _, uc := range tbl.UniqueConstraints {
-				if uc.Name == idxName {
-					continue
-				}
-				filtered = append(filtered, uc)
-			}
-			tbl.UniqueConstraints = filtered
 		}
 	}
 
 	return nil
+}
+
+// removeForeignKeysToSchema removes FKs across surviving tables targeting sc.
+func (p *PostgresAccumulator) removeForeignKeysToSchema(schemaName string) {
+	for _, sc := range p.mapSchemaNameToSchema {
+		for _, tbl := range sc.Tables {
+			tbl.ForeignKeys = slices.DeleteFunc(
+				tbl.ForeignKeys,
+				func(fk *ast.ForeignKey) bool {
+					return fk.RefSchema != nil &&
+						fk.RefSchema.Name == schemaName
+				},
+			)
+		}
+	}
+}
+
+// removeForeignKeysToTable removes FKs across surviving tables targeting
+// schemaName.tableName.
+func (p *PostgresAccumulator) removeForeignKeysToTable(
+	schemaName string, tableName string,
+) {
+	for _, sc := range p.mapSchemaNameToSchema {
+		for _, tbl := range sc.Tables {
+			tbl.ForeignKeys = slices.DeleteFunc(
+				tbl.ForeignKeys,
+				func(fk *ast.ForeignKey) bool {
+					if fk.RefTable == nil || fk.RefTable.Name != tableName {
+						return false
+					}
+					if fk.RefSchema != nil {
+						return fk.RefSchema.Name == schemaName
+					}
+					return schemaName == defaultSchemaName
+				},
+			)
+		}
+	}
 }

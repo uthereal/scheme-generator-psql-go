@@ -3,36 +3,32 @@ package {{ .PackageName }}
 import (
 	"github.com/uthereal/scheme-runtime-psql-go/pkg/contract"
 )
+{{- range $sc := .Schemas }}
+
+type table{{ $sc.ToGoPascalName }} struct {
+	{{- range $tbl := $sc.SortedTables }}
+		{{ $tbl.ToGoTableName }} contract.TableMetadata[{{ $tbl.ToGoModelName }}]
+	{{- end }}
+}
+{{- end }}
 
 // Table defines the table metadata.
 var Table = struct {
 	{{- range $sc := .Schemas }}
-		{{ $sc.ToGoPascalName }} struct {
-			{{- range $tbl := $sc.SortedTables }}
-				{{- $mName := $tbl.ToGoModelName }}
-				{{- $tName := $tbl.ToGoTableName }}
-				{{ $tName }} contract.TableMetadata[{{ $mName }}]
-			{{- end }}
-		}
+		{{ $sc.ToGoPascalName }} table{{ $sc.ToGoPascalName }}
 	{{- end }}
 }{
 	{{- range $sc := .Schemas }}
-		{{ $sc.ToGoPascalName }}: struct {
-			{{- range $tbl := $sc.SortedTables }}
-				{{- $mName := $tbl.ToGoModelName }}
-				{{- $tName := $tbl.ToGoTableName }}
-				{{ $tName }} contract.TableMetadata[{{ $mName }}]
-			{{- end }}
-		}{
+		{{ $sc.ToGoPascalName }}: table{{ $sc.ToGoPascalName }}{
 			{{- range $tbl := $sc.SortedTables }}
 				{{- $mName := $tbl.ToGoModelName }}
 				{{- $tName := $tbl.ToGoTableName }}
 				{{ $tName }}: contract.TableMetadata[{{ $mName }}]{
-					SchemaName: {{ printf "%q" $tbl.Schema.Name }},
+					SchemaName: {{ printf "%q" $sc.Name }},
 					TableName:  {{ printf "%q" $tbl.Name }},
 					DefaultColumns: []contract.Column[{{ $mName }}]{
 						{{- range $col := $tbl.Columns }}
-							Schema.{{ $tbl.Schema.ToGoPascalName }}.{{ $tName }}.{{ $col.ToGoPascalName }},
+							Schema.{{ $sc.ToGoPascalName }}.{{ $tName }}.{{ $col.ToGoPascalName }},
 						{{- end }}
 					},
 				},

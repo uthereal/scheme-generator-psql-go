@@ -1,9 +1,12 @@
+// Package parser parses PostgreSQL DDL statements into an intermediate AST of
+// schemas, tables, columns, enums, constraints, and inferred relationships.
 package parser
 
 import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/pganalyze/pg_query_go/v6"
@@ -11,12 +14,6 @@ import (
 
 	"github.com/uthereal/scheme-generator-psql-go/internal/ast"
 )
-
-// PostgresAccumulator holds the parsed intermediate state for all schemas.
-type PostgresAccumulator struct {
-	Schemas               []*ast.Schema
-	mapSchemaNameToSchema map[string]*ast.Schema
-}
 
 // defaultSchemaName defines default schema name used when none is specified.
 const defaultSchemaName = "public"
@@ -56,181 +53,18 @@ func (p *PostgresAccumulator) ParseDDL(ddl string) error {
 
 	p.buildRelations()
 
-	resSchemas := make([]*ast.Schema, 0, len(p.mapSchemaNameToSchema))
-	for _, sc := range p.mapSchemaNameToSchema {
-		resSchemas = append(resSchemas, sc)
-	}
-
-	slices.SortFunc(resSchemas, func(a *ast.Schema, b *ast.Schema) int {
-		return cmp.Compare(a.Name, b.Name)
-	})
-
-	p.Schemas = resSchemas
+	p.Schemas = slices.SortedFunc(
+		maps.Values(p.mapSchemaNameToSchema),
+		func(a *ast.Schema, b *ast.Schema) int {
+			return cmp.Compare(a.Name, b.Name)
+		},
+	)
 	p.resolveCustomTypes()
 	return nil
 }
 
-// flattenStatements unwraps nested schema statements and table elements into a
-// flat sequence of top-level statement nodes.
-func flattenStatements(stmts []*pg_query.RawStmt) []*pg_query.Node {
-	var flat []*pg_query.Node
-
-	for _, raw := range stmts {
-		if raw == nil || raw.Stmt == nil {
-			continue
-		}
-
-		flat = append(flat, flattenNode(raw.Stmt)...)
-	}
-
-	return flat
-}
-
-// flattenNode unrolls composite AST nodes (such as schemas, tables, and alter
-// commands) into individual flattened statement nodes.
-func flattenNode(node *pg_query.Node) []*pg_query.Node {
-	var flat []*pg_query.Node
-
-	switch n := node.Node.(type) {
-	case *pg_query.Node_CreateSchemaStmt:
-		schemaName := n.CreateSchemaStmt.Schemaname
-		flat = append(flat, node)
-
-		for _, elt := range n.CreateSchemaStmt.SchemaElts {
-			if elt == nil {
-				continue
-			}
-			propagateSchemaContext(elt, schemaName)
-			flat = append(flat, flattenNode(elt)...)
-		}
-
-	case *pg_query.Node_CreateStmt:
-		stmt := n.CreateStmt
-		tableElts := stmt.TableElts
-		stmt.TableElts = nil
-		flat = append(flat, node)
-
-		for _, elt := range tableElts {
-			if elt == nil {
-				continue
-			}
-
-			switch elt.Node.(type) {
-			case *pg_query.Node_ColumnDef:
-				flat = append(flat, &pg_query.Node{
-					Node: &pg_query.Node_AlterTableStmt{
-						AlterTableStmt: &pg_query.AlterTableStmt{
-							Relation: stmt.Relation,
-							Cmds: []*pg_query.Node{
-								{
-									Node: &pg_query.Node_AlterTableCmd{
-										AlterTableCmd: &pg_query.AlterTableCmd{
-											Subtype: pg_query.AlterTableType_AT_AddColumn,
-											Def:     elt,
-										},
-									},
-								},
-							},
-						},
-					},
-				})
-
-			case *pg_query.Node_Constraint:
-				flat = append(flat, &pg_query.Node{
-					Node: &pg_query.Node_AlterTableStmt{
-						AlterTableStmt: &pg_query.AlterTableStmt{
-							Relation: stmt.Relation,
-							Cmds: []*pg_query.Node{
-								{
-									Node: &pg_query.Node_AlterTableCmd{
-										AlterTableCmd: &pg_query.AlterTableCmd{
-											Subtype: pg_query.AlterTableType_AT_AddConstraint,
-											Def:     elt,
-										},
-									},
-								},
-							},
-						},
-					},
-				})
-			}
-		}
-
-	case *pg_query.Node_AlterTableStmt:
-		stmt := n.AlterTableStmt
-		for _, cmd := range stmt.Cmds {
-			if cmd == nil {
-				continue
-			}
-			flat = append(flat, &pg_query.Node{
-				Node: &pg_query.Node_AlterTableStmt{
-					AlterTableStmt: &pg_query.AlterTableStmt{
-						Relation:  stmt.Relation,
-						MissingOk: stmt.MissingOk,
-						Cmds:      []*pg_query.Node{cmd},
-					},
-				},
-			})
-		}
-
-	case *pg_query.Node_DropStmt:
-		stmt := n.DropStmt
-		for _, obj := range stmt.Objects {
-			if obj == nil {
-				continue
-			}
-			flat = append(flat, &pg_query.Node{
-				Node: &pg_query.Node_DropStmt{
-					DropStmt: &pg_query.DropStmt{
-						RemoveType: stmt.RemoveType,
-						MissingOk:  stmt.MissingOk,
-						Objects:    []*pg_query.Node{obj},
-					},
-				},
-			})
-		}
-
-	default:
-		flat = append(flat, node)
-	}
-
-	return flat
-}
-
-// propagateSchemaContext assigns parent schema name to child statement nodes
-// if the child statement does not explicitly define one.
-func propagateSchemaContext(node *pg_query.Node, schemaName string) {
-	if schemaName == "" {
-		return
-	}
-
-	switch n := node.Node.(type) {
-	case *pg_query.Node_CreateStmt:
-		if n.CreateStmt.Relation != nil &&
-			n.CreateStmt.Relation.Schemaname == "" {
-			n.CreateStmt.Relation.Schemaname = schemaName
-		}
-	case *pg_query.Node_CreateEnumStmt:
-		if len(n.CreateEnumStmt.TypeName) == 1 {
-			origName := n.CreateEnumStmt.TypeName[0]
-			n.CreateEnumStmt.TypeName = []*pg_query.Node{
-				{
-					Node: &pg_query.Node_String_{
-						String_: &pg_query.String{
-							Sval: schemaName,
-						},
-					},
-				},
-				origName,
-			}
-		}
-	}
-}
-
 // processStatement routes a PostgreSQL AST node to its dedicated receiver.
-func (p *PostgresAccumulator) processStatement(
-	node *pg_query.Node,
-) error {
+func (p *PostgresAccumulator) processStatement(node *pg_query.Node) error {
 	var err error
 
 	switch n := node.Node.(type) {
@@ -258,6 +92,8 @@ func (p *PostgresAccumulator) processStatement(
 			err = p.renameType(n)
 		case pg_query.ObjectType_OBJECT_INDEX:
 			err = p.renameIndex(n)
+		case pg_query.ObjectType_OBJECT_TABCONSTRAINT:
+			err = p.renameConstraint(n)
 		}
 
 	case *pg_query.Node_DropStmt:
@@ -270,27 +106,23 @@ func (p *PostgresAccumulator) processStatement(
 			err = p.dropEnum(n)
 		case pg_query.ObjectType_OBJECT_CAST:
 			err = p.dropCast(n)
-		case pg_query.ObjectType_OBJECT_COLUMN:
-			err = p.dropColumn(n)
-		case pg_query.ObjectType_OBJECT_TABCONSTRAINT:
-			err = p.dropConstraint(n)
 		case pg_query.ObjectType_OBJECT_INDEX:
 			err = p.dropIndex(n)
 		}
 
 	case *pg_query.Node_AlterTableStmt:
 		stmt := n.AlterTableStmt
+		if stmt.Objtype != pg_query.ObjectType_OBJECT_TABLE &&
+			stmt.Objtype != pg_query.ObjectType_OBJECT_TYPE_UNDEFINED {
+			return nil
+		}
 		if stmt.Relation == nil {
 			return errors.New("missing relation in alter table")
 		}
 
-		schemaName := stmt.Relation.Schemaname
-		if schemaName == "" {
-			schemaName = defaultSchemaName
-		}
-
+		schemaName := cmp.Or(stmt.Relation.Schemaname, defaultSchemaName)
 		tableName := stmt.Relation.Relname
-		_, err = p.getTable(schemaName, tableName)
+		tbl, err := p.getTable(schemaName, tableName)
 		if err != nil {
 			if stmt.MissingOk {
 				return nil
@@ -312,54 +144,28 @@ func (p *PostgresAccumulator) processStatement(
 
 			switch atCmd.Subtype {
 			case pg_query.AlterTableType_AT_AddColumn:
-				err = p.alterTableAddColumn(atCmd, schemaName, tableName)
+				err = p.alterTableAddColumn(atCmd, tbl)
 
 			case pg_query.AlterTableType_AT_DropColumn:
-				err = p.alterTableDropColumn(atCmd, schemaName, tableName)
+				err = p.alterTableDropColumn(atCmd, tbl)
 
 			case pg_query.AlterTableType_AT_ColumnDefault:
-				err = p.alterTableColumnDefault(
-					atCmd,
-					schemaName,
-					tableName,
-				)
+				err = p.alterTableColumnDefault(atCmd, tbl)
 
 			case pg_query.AlterTableType_AT_DropNotNull:
-				err = p.alterTableColumnNullability(
-					atCmd.Name,
-					true,
-					schemaName,
-					tableName,
-				)
+				err = p.alterTableColumnNullability(atCmd.Name, true, tbl)
 
 			case pg_query.AlterTableType_AT_SetNotNull:
-				err = p.alterTableColumnNullability(
-					atCmd.Name,
-					false,
-					schemaName,
-					tableName,
-				)
+				err = p.alterTableColumnNullability(atCmd.Name, false, tbl)
 
 			case pg_query.AlterTableType_AT_AlterColumnType:
-				err = p.alterTableColumnType(
-					atCmd,
-					schemaName,
-					tableName,
-				)
+				err = p.alterTableColumnType(atCmd, tbl)
 
 			case pg_query.AlterTableType_AT_AddConstraint:
-				err = p.alterTableAddConstraint(
-					atCmd,
-					schemaName,
-					tableName,
-				)
+				err = p.alterTableAddConstraint(atCmd, tbl)
 
 			case pg_query.AlterTableType_AT_DropConstraint:
-				err = p.alterTableDropConstraint(
-					atCmd,
-					schemaName,
-					tableName,
-				)
+				err = p.alterTableDropConstraint(atCmd, tbl)
 			}
 
 			if err != nil {
@@ -384,9 +190,7 @@ func (p *PostgresAccumulator) processStatement(
 func (p *PostgresAccumulator) getSchema(
 	schemaName string,
 ) (*ast.Schema, error) {
-	if schemaName == "" {
-		schemaName = defaultSchemaName
-	}
+	schemaName = cmp.Or(schemaName, defaultSchemaName)
 
 	sc, exists := p.mapSchemaNameToSchema[schemaName]
 	if !exists {
@@ -398,8 +202,7 @@ func (p *PostgresAccumulator) getSchema(
 
 // getTable retrieves an existing table from specified schema or returns error.
 func (p *PostgresAccumulator) getTable(
-	schemaName string,
-	tableName string,
+	schemaName string, tableName string,
 ) (*ast.Table, error) {
 	sc, err := p.getSchema(schemaName)
 	if err != nil {
@@ -409,62 +212,194 @@ func (p *PostgresAccumulator) getTable(
 	tbl, exists := sc.Tables[tableName]
 	if !exists {
 		return nil, fmt.Errorf(
-			"table '%s.%s' does not exist",
-			sc.Name,
-			tableName,
+			"table '%s.%s' does not exist", sc.Name, tableName,
 		)
 	}
 
 	return tbl, nil
 }
 
-// resolveCustomTypes iterates over all schema table columns and marks columns
-// whose type matches a registered enum with ast.CustomEnum.
+// resolveCustomTypes iterates over all schema table columns and links columns
+// whose type matches a registered enum to its ast.Enum definition.
 func (p *PostgresAccumulator) resolveCustomTypes() {
 	for _, sc := range p.Schemas {
 		for _, tbl := range sc.Tables {
 			for _, col := range tbl.Columns {
+				if col.CustomType == ast.CustomEnum {
+					col.CustomType = ast.CustomNone
+					col.Enum = nil
+				}
 				if col.CustomType != ast.CustomNone {
 					continue
 				}
 
-				isEnum := p.isEnumType(col.Type, sc.Name)
-				if isEnum {
+				enum := p.lookupEnum(col.TypeSchema, col.Type, sc.Name)
+				if enum != nil {
 					col.CustomType = ast.CustomEnum
+					col.Enum = enum
 				}
 			}
 		}
 	}
 }
 
-// isEnumType returns true if the type name matches an enum in the given schema,
-// public schema, or any registered schema in deterministic sorted order.
-func (p *PostgresAccumulator) isEnumType(
-	typeName string,
-	schemaName string,
-) bool {
-	sc, exists := p.mapSchemaNameToSchema[schemaName]
+// lookupEnum resolves an enum by explicit schema (when provided), the table's
+// schema, or the public schema.
+func (p *PostgresAccumulator) lookupEnum(
+	typeSchema string, typeName string, tableSchema string,
+) *ast.Enum {
+	if typeSchema != "" {
+		sc, exists := p.mapSchemaNameToSchema[typeSchema]
+		if !exists {
+			return nil
+		}
+		enum, ok := sc.Enums[typeName]
+		if !ok {
+			return nil
+		}
+		return enum
+	}
+
+	sc, exists := p.mapSchemaNameToSchema[tableSchema]
 	if exists {
-		_, ok := sc.Enums[typeName]
+		enum, ok := sc.Enums[typeName]
 		if ok {
-			return true
+			return enum
 		}
 	}
 
 	pubSc, existsPub := p.mapSchemaNameToSchema[defaultSchemaName]
 	if existsPub {
-		_, okPub := pubSc.Enums[typeName]
+		enum, okPub := pubSc.Enums[typeName]
 		if okPub {
-			return true
+			return enum
 		}
 	}
 
-	for _, s := range p.Schemas {
-		_, okAny := s.Enums[typeName]
-		if okAny {
-			return true
+	return nil
+}
+
+// flattenStatements unwraps nested schema statements, multi-command alter
+// statements, and multi-object drop statements into a flat sequence.
+func flattenStatements(stmts []*pg_query.RawStmt) []*pg_query.Node {
+	flat := make([]*pg_query.Node, 0, len(stmts))
+
+	for _, raw := range stmts {
+		if raw == nil || raw.Stmt == nil {
+			continue
 		}
+
+		flat = append(flat, flattenNode(raw.Stmt)...)
 	}
 
-	return false
+	return flat
+}
+
+// flattenNode unrolls composite AST nodes (such as schemas, alter table
+// commands, and multi-target drops) into individual statement nodes.
+func flattenNode(node *pg_query.Node) []*pg_query.Node {
+	switch n := node.Node.(type) {
+	case *pg_query.Node_CreateSchemaStmt:
+		if n.CreateSchemaStmt == nil {
+			return nil
+		}
+		schemaName := n.CreateSchemaStmt.Schemaname
+		if schemaName == "" && n.CreateSchemaStmt.Authrole != nil {
+			schemaName = n.CreateSchemaStmt.Authrole.Rolename
+		}
+		flat := make([]*pg_query.Node, 0, 1+len(n.CreateSchemaStmt.SchemaElts))
+		flat = append(flat, node)
+
+		for _, elt := range n.CreateSchemaStmt.SchemaElts {
+			if elt == nil {
+				continue
+			}
+			propagateSchemaContext(elt, schemaName)
+			flat = append(flat, flattenNode(elt)...)
+		}
+		return flat
+
+	case *pg_query.Node_AlterTableStmt:
+		stmt := n.AlterTableStmt
+		if stmt == nil {
+			return nil
+		}
+		flat := make([]*pg_query.Node, 0, len(stmt.Cmds))
+		for _, cmd := range stmt.Cmds {
+			if cmd == nil {
+				continue
+			}
+			flat = append(flat, &pg_query.Node{
+				Node: &pg_query.Node_AlterTableStmt{
+					AlterTableStmt: &pg_query.AlterTableStmt{
+						Relation:  stmt.Relation,
+						Objtype:   stmt.Objtype,
+						MissingOk: stmt.MissingOk,
+						Cmds:      []*pg_query.Node{cmd},
+					},
+				},
+			})
+		}
+		return flat
+
+	case *pg_query.Node_DropStmt:
+		stmt := n.DropStmt
+		if stmt == nil {
+			return nil
+		}
+		flat := make([]*pg_query.Node, 0, len(stmt.Objects))
+		for _, obj := range stmt.Objects {
+			if obj == nil {
+				continue
+			}
+			flat = append(flat, &pg_query.Node{
+				Node: &pg_query.Node_DropStmt{
+					DropStmt: &pg_query.DropStmt{
+						RemoveType: stmt.RemoveType,
+						MissingOk:  stmt.MissingOk,
+						Objects:    []*pg_query.Node{obj},
+					},
+				},
+			})
+		}
+		return flat
+
+	default:
+		return []*pg_query.Node{node}
+	}
+}
+
+// propagateSchemaContext assigns parent schema name to child statement nodes
+// if the child statement does not explicitly define one.
+func propagateSchemaContext(node *pg_query.Node, schemaName string) {
+	if schemaName == "" {
+		return
+	}
+
+	switch n := node.Node.(type) {
+	case *pg_query.Node_CreateStmt:
+		if n.CreateStmt != nil && n.CreateStmt.Relation != nil &&
+			n.CreateStmt.Relation.Schemaname == "" {
+			n.CreateStmt.Relation.Schemaname = schemaName
+		}
+	case *pg_query.Node_IndexStmt:
+		if n.IndexStmt != nil && n.IndexStmt.Relation != nil &&
+			n.IndexStmt.Relation.Schemaname == "" {
+			n.IndexStmt.Relation.Schemaname = schemaName
+		}
+	case *pg_query.Node_CreateEnumStmt:
+		if n.CreateEnumStmt != nil && len(n.CreateEnumStmt.TypeName) == 1 {
+			origName := n.CreateEnumStmt.TypeName[0]
+			n.CreateEnumStmt.TypeName = []*pg_query.Node{
+				{
+					Node: &pg_query.Node_String_{
+						String_: &pg_query.String{
+							Sval: schemaName,
+						},
+					},
+				},
+				origName,
+			}
+		}
+	}
 }
