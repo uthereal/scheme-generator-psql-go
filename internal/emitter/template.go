@@ -17,6 +17,9 @@ const dehydrateTemplateFile = "dehydrate.go.tmpl"
 // enumTemplateFile is the template filename for enum definitions.
 const enumTemplateFile = "enum.go.tmpl"
 
+// functionsTemplateFile is the template filename for stored function wrappers.
+const functionsTemplateFile = "functions.go.tmpl"
+
 // hydrateTemplateFile is the template filename for hydration logic.
 const hydrateTemplateFile = "hydrate.go.tmpl"
 

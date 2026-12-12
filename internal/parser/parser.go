@@ -77,6 +77,9 @@ func (p *PostgresAccumulator) processStatement(node *pg_query.Node) error {
 	case *pg_query.Node_CreateEnumStmt:
 		err = p.createEnum(n)
 
+	case *pg_query.Node_CreateFunctionStmt:
+		err = p.createFunction(n)
+
 	case *pg_query.Node_IndexStmt:
 		err = p.createIndex(n)
 
@@ -108,6 +111,8 @@ func (p *PostgresAccumulator) processStatement(node *pg_query.Node) error {
 			err = p.dropCast(n)
 		case pg_query.ObjectType_OBJECT_INDEX:
 			err = p.dropIndex(n)
+		case pg_query.ObjectType_OBJECT_FUNCTION:
+			err = p.dropFunction(n)
 		}
 
 	case *pg_query.Node_AlterTableStmt:
@@ -237,6 +242,33 @@ func (p *PostgresAccumulator) resolveCustomTypes() {
 				if enum != nil {
 					col.CustomType = ast.CustomEnum
 					col.Enum = enum
+				}
+			}
+		}
+
+		for i := range sc.Functions {
+			fn := &sc.Functions[i]
+			for j := range fn.Params {
+				param := &fn.Params[j]
+				enum := p.lookupEnum(param.TypeSchema, param.PGType, sc.Name)
+				if enum != nil {
+					goType := enum.ToGoPascalName()
+					if param.IsArray {
+						goType = "[]" + goType
+					}
+					param.GoType = goType
+				}
+			}
+			if fn.ReturnKind == ast.ReturnScalar {
+				enum := p.lookupEnum(
+					fn.ReturnTypeSchema, fn.ReturnPGType, sc.Name,
+				)
+				if enum != nil {
+					goType := enum.ToGoPascalName()
+					if fn.ReturnArray {
+						goType = "[]" + goType
+					}
+					fn.ReturnGoType = goType
 				}
 			}
 		}
@@ -391,6 +423,21 @@ func propagateSchemaContext(node *pg_query.Node, schemaName string) {
 		if n.CreateEnumStmt != nil && len(n.CreateEnumStmt.TypeName) == 1 {
 			origName := n.CreateEnumStmt.TypeName[0]
 			n.CreateEnumStmt.TypeName = []*pg_query.Node{
+				{
+					Node: &pg_query.Node_String_{
+						String_: &pg_query.String{
+							Sval: schemaName,
+						},
+					},
+				},
+				origName,
+			}
+		}
+	case *pg_query.Node_CreateFunctionStmt:
+		if n.CreateFunctionStmt != nil &&
+			len(n.CreateFunctionStmt.Funcname) == 1 {
+			origName := n.CreateFunctionStmt.Funcname[0]
+			n.CreateFunctionStmt.Funcname = []*pg_query.Node{
 				{
 					Node: &pg_query.Node_String_{
 						String_: &pg_query.String{

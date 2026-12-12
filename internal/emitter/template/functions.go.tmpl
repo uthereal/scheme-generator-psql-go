@@ -1,0 +1,32 @@
+package {{ .PackageName }}
+
+import (
+	"context"
+	"net"
+	"net/netip"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/uthereal/scheme-runtime-psql-go/pkg/contract"
+)
+{{- range $sc := .Schemas }}
+	{{- range $fn := $sc.SortedFunctions }}
+
+		{{ $fn.FormatDoc }}
+		{{ $fn.FormatSignature }}
+		{{- if $fn.IsVoid }}
+{{ $fn.FormatExecCall }}
+			return err
+		{{- else }}
+			var result {{ $fn.ReturnGoType }}
+{{ $fn.FormatQueryRowCall }}
+			if err != nil {
+				var zero {{ $fn.ReturnGoType }}
+				return zero, err
+			}
+			return result, nil
+		{{- end }}
+		}
+	{{- end }}
+{{- end }}

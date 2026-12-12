@@ -114,6 +114,56 @@ func TestEmitter_EmitSchemas(t *testing.T) {
 				assert.Contains(t, scSrc, "type schemaTablePublicUser")
 			},
 		},
+		{
+			name: "schema with void and scalar stored functions emits functions.go",
+			schemas: func(t *testing.T) []*ast.Schema {
+				sc := &ast.Schema{
+					Name:   "gateway_global",
+					Tables: make(map[string]*ast.Table),
+					Functions: []ast.Function{
+						{
+							Schema: "gateway_global",
+							Name:   "item_auction_prices_rollup_insert",
+							Params: []ast.FunctionParam{
+								{Name: "min_ago", PGType: "integer", GoType: "int32"},
+								{Name: "granularity", PGType: "integer", GoType: "int32"},
+							},
+							ReturnKind:   ast.ReturnVoid,
+							ReturnPGType: "void",
+						},
+						{
+							Schema: "gateway_global",
+							Name:   "count_items",
+							Params: []ast.FunctionParam{
+								{Name: "item_id", PGType: "uuid", GoType: "uuid.UUID"},
+							},
+							ReturnKind:   ast.ReturnScalar,
+							ReturnPGType: "bigint",
+							ReturnGoType: "int64",
+						},
+					},
+				}
+				return []*ast.Schema{sc}
+			},
+			files: append([]string{"functions.go"}, baseFiles...),
+			verify: func(t *testing.T, outDir string) {
+				fns := assertValidGoFile(
+					t, filepath.Join(outDir, "functions.go"),
+				)
+				assert.Contains(
+					t, fns, "func CallGatewayGlobalItemAuctionPricesRollupInsert(",
+				)
+				assert.Contains(
+					t, fns,
+					`"gateway_global"."item_auction_prices_rollup_insert"`,
+				)
+				assert.Contains(t, fns, "$1::integer, $2::integer")
+				assert.Contains(t, fns, "db.Exec(")
+				assert.Contains(t, fns, "func CallGatewayGlobalCountItems(")
+				assert.Contains(t, fns, "db.QueryRow(")
+				assert.Contains(t, fns, ".Scan(&result)")
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -156,6 +206,36 @@ func TestEmitter_EmitSchemas(t *testing.T) {
 			}
 			require.NoError(t, em.EmitSchemas([]*ast.Schema{noEnumSc}))
 			assert.NoFileExists(t, filepath.Join(outDir, "enums.go"))
+		})
+
+	t.Run(
+		"removes stale functions.go when re-emitted without functions",
+		func(t *testing.T) {
+			t.Parallel()
+
+			outDir := t.TempDir()
+			em := emitter.NewEmitter(outDir, "testdb")
+			withFnSc := &ast.Schema{
+				Name:   "public",
+				Tables: make(map[string]*ast.Table),
+				Functions: []ast.Function{
+					{
+						Schema:       "public",
+						Name:         "ping",
+						ReturnKind:   ast.ReturnVoid,
+						ReturnPGType: "void",
+					},
+				},
+			}
+			require.NoError(t, em.EmitSchemas([]*ast.Schema{withFnSc}))
+			assert.FileExists(t, filepath.Join(outDir, "functions.go"))
+
+			noFnSc := &ast.Schema{
+				Name:   "public",
+				Tables: make(map[string]*ast.Table),
+			}
+			require.NoError(t, em.EmitSchemas([]*ast.Schema{noFnSc}))
+			assert.NoFileExists(t, filepath.Join(outDir, "functions.go"))
 		})
 
 	errTests := []struct {

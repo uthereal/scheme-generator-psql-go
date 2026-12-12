@@ -94,7 +94,7 @@ func (e *Emitter) EmitSchemas(schemas []*ast.Schema) error {
 		Schemas:     sortedSchemas,
 	}
 
-	specs := make([]emitSpec, 0, 9)
+	specs := make([]emitSpec, 0, 10)
 	specs = append(specs,
 		emitSpec{
 			tmplFile: modelTemplateFile,
@@ -151,6 +151,25 @@ func (e *Emitter) EmitSchemas(schemas []*ast.Schema) error {
 		err = os.Remove(filepath.Join(targetDir, "enums.go"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("failed to remove stale enums.go -> %w", err)
+		}
+	}
+
+	hasFunctions := slices.ContainsFunc(
+		sortedSchemas,
+		func(sc *ast.Schema) bool {
+			return len(sc.Functions) > 0
+		},
+	)
+	if hasFunctions {
+		specs = append(specs, emitSpec{
+			tmplFile: functionsTemplateFile,
+			outFile:  "functions.go",
+			data:     schemaData,
+		})
+	} else {
+		err = os.Remove(filepath.Join(targetDir, "functions.go"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("failed to remove stale functions.go -> %w", err)
 		}
 	}
 

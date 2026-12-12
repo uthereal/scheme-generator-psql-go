@@ -400,4 +400,15 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 		require.NotNil(t, devices[0].User)
 		assert.Equal(t, insertedUser.ID, devices[0].User.ID)
 	})
+
+	t.Run("Invoke generated stored functions", func(t *testing.T) {
+		err := generated.CallAuthTouchUserNoop(ctxTimeout, db, insertedUser.ID)
+		require.NoError(t, err)
+
+		count, err := generated.CallAuthCountUserDevices(
+			ctxTimeout, db, insertedUser.ID,
+		)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), count)
+	})
 }

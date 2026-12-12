@@ -12,9 +12,10 @@ import (
 
 // Schema represents intermediate schema metadata.
 type Schema struct {
-	Name   string
-	Tables map[string]*Table
-	Enums  map[string]*Enum
+	Name      string
+	Tables    map[string]*Table
+	Enums     map[string]*Enum
+	Functions []Function
 }
 
 // ToGoPascalName returns the PascalCase representation of the schema name.
@@ -40,4 +41,13 @@ func (s *Schema) SortedEnums() []*Enum {
 			return cmp.Compare(a.Name, b.Name)
 		},
 	)
+}
+
+// SortedFunctions returns a copy of the schema functions sorted by name.
+func (s *Schema) SortedFunctions() []Function {
+	sorted := slices.Clone(s.Functions)
+	slices.SortFunc(sorted, func(a Function, b Function) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
+	return sorted
 }
