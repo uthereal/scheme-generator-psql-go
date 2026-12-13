@@ -53,7 +53,9 @@ var Schema = struct {
 				{{ $tbl.ToGoTableName }}: schemaTable{{ $mName }}{
 					{{- range $col := $tbl.Columns }}
 						{{ $col.ToGoPascalName }}: {{ $col.ToQueryColumnType $mName }}{
-							Name: {{ printf "%q" $col.Name }},
+							Schema: {{ printf "%q" $sc.Name }},
+							Table:  {{ printf "%q" $tbl.Name }},
+							Name:   {{ printf "%q" $col.Name }},
 						},
 					{{- end }}
 				},

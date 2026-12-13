@@ -89,6 +89,8 @@ func TestEmitter_renderTemplate(t *testing.T) {
 			want: []string{
 				"type schemaNamespacePublic struct",
 				"type schemaTablePublicUser struct",
+				`Schema: "public"`,
+				`Table:  "users"`,
 			},
 		},
 		{
