@@ -378,13 +378,21 @@ func buildDirectRelations(
 			continue
 		}
 
+		isCrossSchema := tbl.Schema != nil &&
+			refTable.Schema != nil &&
+			tbl.Schema.Name != refTable.Schema.Name
+		schemaPrefix := ""
+		if isCrossSchema {
+			schemaPrefix = tbl.Schema.ToGoPascalName()
+		}
+
 		pluralTbl := strcase.ToGoPascal(inflection.Plural(tbl.Name))
-		hasManyName := pluralTbl
+		hasManyName := schemaPrefix + pluralTbl
 		hasManyCount, _ := mapRefNameToHasManyCount[refQualifiedName]
 		if hasManyCount > 1 {
 			prefix := deriveRelationFKPrefix(fk, refTable)
 			if prefix != "" {
-				hasManyName = prefix + pluralTbl
+				hasManyName = schemaPrefix + prefix + pluralTbl
 			}
 		}
 		existingHM, _ := mapQualifiedTableNameToHasMany[refQualifiedName]
@@ -397,9 +405,10 @@ func buildDirectRelations(
 		if isHMCollision {
 			if hasManyCount > 1 && len(fk.FKColumns) > 0 &&
 				fk.FKColumns[0] != nil {
-				hasManyName = strcase.ToGoPascal(fk.FKColumns[0].Name) +
-					pluralTbl
-			} else if tbl.Schema != nil && tbl.Schema.Name != "" {
+				hasManyName = schemaPrefix +
+					strcase.ToGoPascal(fk.FKColumns[0].Name) + pluralTbl
+			} else if !isCrossSchema && tbl.Schema != nil &&
+				tbl.Schema.Name != "" {
 				hasManyName = tbl.Schema.ToGoPascalName() + pluralTbl
 			}
 		}

@@ -60,25 +60,70 @@ func TestBuildRelations_EdgeCases(t *testing.T) {
 			},
 		},
 		{
-			name: "cross schema has many collision disambiguates with schema",
+			name: "cross schema has many uses symmetric schema prefixes",
 			ddl: `
-			CREATE SCHEMA auth;
-			CREATE SCHEMA blog;
-			CREATE TABLE users (id INT PRIMARY KEY);
-			CREATE TABLE auth.posts (
+			CREATE SCHEMA shared;
+			CREATE SCHEMA gateway_garena;
+			CREATE SCHEMA gateway_global;
+			CREATE TABLE shared.items (id INT PRIMARY KEY);
+			CREATE TABLE shared.item_notes (
 				id INT PRIMARY KEY,
-				user_id INT REFERENCES public.users(id)
+				item_id INT REFERENCES shared.items(id)
 			);
-			CREATE TABLE blog.posts (
+			CREATE TABLE gateway_garena.item_auction_prices (
 				id INT PRIMARY KEY,
-				user_id INT REFERENCES public.users(id)
+				item_id INT REFERENCES shared.items(id)
+			);
+			CREATE TABLE gateway_global.item_auction_prices (
+				id INT PRIMARY KEY,
+				item_id INT REFERENCES shared.items(id)
 			);
 			`,
 			verify: func(t *testing.T, state *parser.PostgresAccumulator) {
-				users := findSchema(t, state, "public").Tables["users"]
-				require.Len(t, users.HasMany, 2)
-				assert.NotEqual(
-					t, users.HasMany[0].FieldName, users.HasMany[1].FieldName,
+				items := findSchema(t, state, "shared").Tables["items"]
+				require.Len(t, items.HasMany, 3)
+				names := []string{
+					items.HasMany[0].FieldName,
+					items.HasMany[1].FieldName,
+					items.HasMany[2].FieldName,
+				}
+				assert.ElementsMatch(
+					t,
+					[]string{
+						"ItemNotes",
+						"GatewayGarenaItemAuctionPrices",
+						"GatewayGlobalItemAuctionPrices",
+					},
+					names,
+				)
+			},
+		},
+		{
+			name: "cross schema multiple fks combine schema and column prefixes",
+			ddl: `
+			CREATE SCHEMA shared;
+			CREATE SCHEMA gateway_garena;
+			CREATE TABLE shared.items (id INT PRIMARY KEY);
+			CREATE TABLE gateway_garena.trades (
+				id INT PRIMARY KEY,
+				buyer_item_id INT REFERENCES shared.items(id),
+				seller_item_id INT REFERENCES shared.items(id)
+			);
+			`,
+			verify: func(t *testing.T, state *parser.PostgresAccumulator) {
+				items := findSchema(t, state, "shared").Tables["items"]
+				require.Len(t, items.HasMany, 2)
+				names := []string{
+					items.HasMany[0].FieldName,
+					items.HasMany[1].FieldName,
+				}
+				assert.ElementsMatch(
+					t,
+					[]string{
+						"GatewayGarenaBuyerTrades",
+						"GatewayGarenaSellerTrades",
+					},
+					names,
 				)
 			},
 		},
@@ -134,7 +179,7 @@ func TestBuildRelations_EdgeCases(t *testing.T) {
 				writers := findSchema(t, state, "archive").Tables["writers"]
 				require.NotNil(t, writers)
 				require.Len(t, writers.HasMany, 1)
-				assert.Equal(t, "Posts", writers.HasMany[0].FieldName)
+				assert.Equal(t, "PublicPosts", writers.HasMany[0].FieldName)
 			},
 		},
 		{

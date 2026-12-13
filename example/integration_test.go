@@ -314,13 +314,13 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 		"Eager Load User -> Posts (Cross-Schema HasMany)",
 		func(t *testing.T) {
 			users, err := userQuery.
-				With(generated.Schema.Auth.User.Posts).
+				With(generated.Schema.Auth.User.ContentPosts).
 				Where(generated.Schema.Auth.User.ID.Eq(insertedUser.ID)).
 				Get(ctxTimeout)
 			require.NoError(t, err)
 			require.Len(t, users, 1)
-			require.Len(t, users[0].Posts, 1)
-			assert.Equal(t, insertedPost.ID, users[0].Posts[0].ID)
+			require.Len(t, users[0].ContentPosts, 1)
+			assert.Equal(t, insertedPost.ID, users[0].ContentPosts[0].ID)
 		})
 
 	t.Run(

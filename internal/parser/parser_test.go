@@ -336,7 +336,7 @@ func TestParseDDL_Relations(t *testing.T) {
 			require.NotNil(t, contentTags)
 
 			require.Len(t, authUsers.HasMany, 1)
-			assert.Equal(t, "Posts", authUsers.HasMany[0].Name)
+			assert.Equal(t, "ContentPosts", authUsers.HasMany[0].Name)
 			assert.Equal(t, contentPosts, authUsers.HasMany[0].ChildTable)
 
 			require.Len(t, contentPosts.BelongsTo, 1)
@@ -1319,7 +1319,7 @@ func TestParseDDL_SchemaAndConstraintEdgeCases(t *testing.T) {
 				users := appSc.Tables["users"]
 				require.NotNil(t, users)
 				require.Len(t, users.HasMany, 1)
-				assert.Equal(t, "Posts", users.HasMany[0].FieldName)
+				assert.Equal(t, "PublicPosts", users.HasMany[0].FieldName)
 			},
 		},
 		{
@@ -1339,7 +1339,7 @@ func TestParseDDL_SchemaAndConstraintEdgeCases(t *testing.T) {
 				users := arch.Tables["users"]
 				require.NotNil(t, users)
 				require.Len(t, users.HasMany, 1)
-				assert.Equal(t, "Posts", users.HasMany[0].FieldName)
+				assert.Equal(t, "PublicPosts", users.HasMany[0].FieldName)
 			},
 		},
 		{
