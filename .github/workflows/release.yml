@@ -8,8 +8,8 @@ on:
 permissions: {}
 
 jobs:
-  build:
-    name: Build and Verify
+  verify:
+    name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -30,7 +30,7 @@ jobs:
       - name: Generate example code
         run: go run ./cmd -dir ./example/migrations -package generated -output ./example/generated
 
-      - name: Format, vet, and test
+      - name: Check formatting
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then
@@ -38,8 +38,12 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
-          go vet ./...
-          go test -count=1 -race ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -count=1 -race ./...
 
       - name: Vulnerability scan
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
@@ -79,9 +83,9 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  publish:
-    name: Attest and Publish
-    needs: build
+  release:
+    name: Release
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
