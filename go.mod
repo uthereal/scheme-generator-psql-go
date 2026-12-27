@@ -5,13 +5,13 @@ go 1.27
 require (
 	github.com/ettle/strcase v0.2.0
 	github.com/google/uuid v1.6.0
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/jinzhu/inflection v1.0.0
 	github.com/pganalyze/pg_query_go/v6 v6.2.5
 	github.com/stretchr/testify v1.12.1
-	github.com/uthereal/scheme-runtime-psql-go v1.1.1
-	github.com/wasilibs/go-pgquery v0.0.0-20261201015026-6cf36888cb11
-	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
+	github.com/uthereal/scheme-runtime-psql-go v1.2.0
+	github.com/wasilibs/go-pgquery v0.0.0-20261224024513-1076f2164d90
+	golang.org/x/tools v0.54.0
 )
 
 require (
@@ -60,7 +60,7 @@ require (
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/wasilibs/wazero-helpers v0.0.0-20250123031827-cd30c44769bb // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
-	go.chromium.org/luci v0.0.0-20261205000246-d9ad449868ec // indirect
+	go.chromium.org/luci v0.0.0-20261223193307-370a4cdf5627 // indirect
 	go.einride.tech/aip v0.87.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0 // indirect
@@ -70,9 +70,9 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
-	golang.org/x/mod v0.43.0 // indirect
+	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
