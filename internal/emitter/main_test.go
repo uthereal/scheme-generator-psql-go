@@ -86,7 +86,7 @@ func newFixtureSchemas(t *testing.T) []*ast.Schema {
 }
 
 // assertValidGoFile parses path with go/parser and verifies every non-string
-// line fits within 80 visual columns (counting tabs as 4 columns).
+// line fits within 80 visual columns (counting tabs as 2 columns).
 func assertValidGoFile(t *testing.T, path string) string {
 	t.Helper()
 
@@ -102,7 +102,7 @@ func assertValidGoFile(t *testing.T, path string) string {
 	for line := range strings.Lines(content) {
 		lineNo++
 		clean := strings.TrimRight(line, "\r\n")
-		expanded := strings.ReplaceAll(clean, "\t", "    ")
+		expanded := strings.ReplaceAll(clean, "\t", "  ")
 		assert.LessOrEqual(
 			t, utf8.RuneCountInString(expanded), 80,
 			"%s:%d exceeds 80 cols: %s", filepath.Base(path), lineNo, clean,

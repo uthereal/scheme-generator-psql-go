@@ -14,8 +14,8 @@ import (
 
 	// {{ $mName }}Mutator manages partial payload mutations.
 	type {{ $mName }}Mutator struct {
-		{{- range $tbl.Columns }}
-			{{ .ToGoPascalName }} contract.Set[{{ .ToModelType }}]
+		{{- range $tbl.AlignedMutatorFields }}
+			{{ .Name }} {{ .GoType }}
 		{{- end }}
 	}
 {{- end }}

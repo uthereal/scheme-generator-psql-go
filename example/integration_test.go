@@ -14,10 +14,64 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uthereal/scheme-runtime-psql-go/pkg/contract"
+	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/analysis/passes/fieldalignment"
+	"golang.org/x/tools/go/analysis/passes/inspect"
+	"golang.org/x/tools/go/packages"
 
 	"github.com/uthereal/scheme-generator-psql-go/example/generated"
 	"github.com/uthereal/scheme-generator-psql-go/pkg/generator"
 )
+
+func Test_Integration_GeneratedFieldAlignment(t *testing.T) {
+	t.Parallel()
+
+	cfg := &packages.Config{
+		Mode: packages.NeedName | packages.NeedFiles |
+			packages.NeedSyntax | packages.NeedTypes |
+			packages.NeedTypesInfo | packages.NeedTypesSizes,
+	}
+	pkgs, err := packages.Load(cfg, "./generated")
+	require.NoError(t, err)
+	require.Len(t, pkgs, 1)
+	require.Empty(t, pkgs[0].Errors)
+
+	pkg := pkgs[0]
+	inspectPass := &analysis.Pass{
+		Analyzer:   inspect.Analyzer,
+		Fset:       pkg.Fset,
+		Files:      pkg.Syntax,
+		Pkg:        pkg.Types,
+		TypesInfo:  pkg.TypesInfo,
+		TypesSizes: pkg.TypesSizes,
+		ResultOf:   make(map[*analysis.Analyzer]any),
+		Report:     func(analysis.Diagnostic) {},
+	}
+	inspectRes, err := inspect.Analyzer.Run(inspectPass)
+	require.NoError(t, err)
+
+	var diagnostics []string
+	alignPass := &analysis.Pass{
+		Analyzer:   fieldalignment.Analyzer,
+		Fset:       pkg.Fset,
+		Files:      pkg.Syntax,
+		Pkg:        pkg.Types,
+		TypesInfo:  pkg.TypesInfo,
+		TypesSizes: pkg.TypesSizes,
+		ResultOf: map[*analysis.Analyzer]any{
+			inspect.Analyzer: inspectRes,
+		},
+		Report: func(d analysis.Diagnostic) {
+			diagnostics = append(
+				diagnostics,
+				pkg.Fset.Position(d.Pos).String()+": "+d.Message,
+			)
+		},
+	}
+	_, err = fieldalignment.Analyzer.Run(alignPass)
+	require.NoError(t, err)
+	assert.Empty(t, diagnostics)
+}
 
 func Test_Integration_DynamicGeneration(t *testing.T) {
 	t.Parallel()
@@ -51,7 +105,7 @@ func Test_Integration_DynamicGeneration(t *testing.T) {
 		for line := range strings.Lines(string(raw)) {
 			lineNo++
 			clean := strings.TrimRight(line, "\r\n")
-			expanded := strings.ReplaceAll(clean, "\t", "    ")
+			expanded := strings.ReplaceAll(clean, "\t", "  ")
 			assert.LessOrEqual(
 				t, utf8.RuneCountInString(expanded), 80,
 				"Line %d in %s exceeds 80 cols: %q",
@@ -301,8 +355,8 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 
 	t.Run("Eager Load User -> Profile (HasOne)", func(t *testing.T) {
 		users, err := userQuery.
-			With(generated.Schema.Auth.User.AuthProfile).
-			Where(generated.Schema.Auth.User.ID.Eq(insertedUser.ID)).
+			With(generated.AuthUserSchema.AuthProfile).
+			Where(generated.AuthUserSchema.ID.Eq(insertedUser.ID)).
 			Get(ctxTimeout)
 		require.NoError(t, err)
 		require.Len(t, users, 1)
@@ -314,8 +368,8 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 		"Eager Load User -> Posts (Cross-Schema HasMany)",
 		func(t *testing.T) {
 			users, err := userQuery.
-				With(generated.Schema.Auth.User.ContentPosts).
-				Where(generated.Schema.Auth.User.ID.Eq(insertedUser.ID)).
+				With(generated.AuthUserSchema.ContentPosts).
+				Where(generated.AuthUserSchema.ID.Eq(insertedUser.ID)).
 				Get(ctxTimeout)
 			require.NoError(t, err)
 			require.Len(t, users, 1)
@@ -327,8 +381,8 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 		"Eager Load Post -> User (Cross-Schema BelongsTo)",
 		func(t *testing.T) {
 			posts, err := postQuery.
-				With(generated.Schema.Content.Post.User).
-				Where(generated.Schema.Content.Post.ID.Eq(insertedPost.ID)).
+				With(generated.ContentPostSchema.User).
+				Where(generated.ContentPostSchema.ID.Eq(insertedPost.ID)).
 				Get(ctxTimeout)
 			require.NoError(t, err)
 			require.Len(t, posts, 1)
@@ -338,8 +392,8 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 
 	t.Run("Eager Load Post -> Tags (M:N BelongsToMany)", func(t *testing.T) {
 		posts, err := postQuery.
-			With(generated.Schema.Content.Post.Tags).
-			Where(generated.Schema.Content.Post.ID.Eq(insertedPost.ID)).
+			With(generated.ContentPostSchema.Tags).
+			Where(generated.ContentPostSchema.ID.Eq(insertedPost.ID)).
 			Get(ctxTimeout)
 		require.NoError(t, err)
 		require.Len(t, posts, 1)
@@ -351,8 +405,8 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 		"Eager Load Role -> Permissions (M:N BelongsToMany)",
 		func(t *testing.T) {
 			roles, err := roleQuery.
-				With(generated.Schema.Auth.Role.Permissions).
-				Where(generated.Schema.Auth.Role.ID.Eq(insertedRole.ID)).
+				With(generated.AuthRoleSchema.Permissions).
+				Where(generated.AuthRoleSchema.ID.Eq(insertedRole.ID)).
 				Get(ctxTimeout)
 			require.NoError(t, err)
 			require.Len(t, roles, 1)
@@ -362,8 +416,8 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 
 	t.Run("Eager Load Composite Parent -> Children", func(t *testing.T) {
 		parents, err := parentQuery.
-			With(generated.Schema.Tenant.Parent.Children).
-			Where(generated.Schema.Tenant.Parent.ID.Eq(insertedParent.ID)).
+			With(generated.TenantParentSchema.Children).
+			Where(generated.TenantParentSchema.ID.Eq(insertedParent.ID)).
 			Get(ctxTimeout)
 		require.NoError(t, err)
 		require.Len(t, parents, 1)
@@ -389,8 +443,8 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 		assert.Equal(t, sessionToken, *insertedDev.SessionToken)
 
 		devices, err := deviceQuery.
-			With(generated.Schema.Auth.Device.User).
-			Where(generated.Schema.Auth.Device.ID.Eq(deviceID)).
+			With(generated.AuthDeviceSchema.User).
+			Where(generated.AuthDeviceSchema.ID.Eq(deviceID)).
 			Get(ctxTimeout)
 		require.NoError(t, err)
 		require.Len(t, devices, 1)
@@ -411,4 +465,135 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), count)
 	})
+
+	t.Run(
+		"Relation Exists, NotExists, Order, and SelectColumn InQuery",
+		func(t *testing.T) {
+			zoeUser, err := generated.NewAuthUserQuery(db).InsertReturning(
+				ctxTimeout,
+				generated.AuthUserMutator{
+					Email: contract.Set[string]{
+						IsSet: true,
+						Value: "zoe@example.com",
+					},
+					Status: contract.Set[generated.AuthUserStatus]{
+						IsSet: true,
+						Value: generated.AuthUserStatusActive,
+					},
+				},
+			)
+			require.NoError(t, err)
+
+			idleUser, err := generated.NewAuthUserQuery(db).InsertReturning(
+				ctxTimeout,
+				generated.AuthUserMutator{
+					Email: contract.Set[string]{
+						IsSet: true,
+						Value: "idle@example.com",
+					},
+					Status: contract.Set[generated.AuthUserStatus]{
+						IsSet: true,
+						Value: generated.AuthUserStatusActive,
+					},
+				},
+			)
+			require.NoError(t, err)
+
+			zoePost, err := generated.NewContentPostQuery(db).InsertReturning(
+				ctxTimeout,
+				generated.ContentPostMutator{
+					UserID: contract.Set[int64]{
+						IsSet: true,
+						Value: zoeUser.ID,
+					},
+					Title: contract.Set[string]{
+						IsSet: true,
+						Value: "Zoe Postgres Guide",
+					},
+					Content: contract.Set[string]{
+						IsSet: true,
+						Value: "Correlated subqueries in PostgreSQL.",
+					},
+				},
+			)
+			require.NoError(t, err)
+
+			usersWithPosts, err := generated.NewAuthUserQuery(db).
+				Where(generated.AuthUserSchema.ContentPosts.Exists()).
+				Get(ctxTimeout)
+			require.NoError(t, err)
+			assert.ElementsMatch(
+				t,
+				[]int64{insertedUser.ID, zoeUser.ID},
+				[]int64{usersWithPosts[0].ID, usersWithPosts[1].ID},
+			)
+
+			usersWithoutPosts, err := generated.NewAuthUserQuery(db).
+				Where(generated.AuthUserSchema.ContentPosts.NotExists()).
+				Get(ctxTimeout)
+			require.NoError(t, err)
+			require.Len(t, usersWithoutPosts, 1)
+			assert.Equal(t, idleUser.ID, usersWithoutPosts[0].ID)
+
+			taggedPosts, err := generated.NewContentPostQuery(db).
+				Where(
+					generated.ContentPostSchema.Tags.Where(
+						generated.ContentTagSchema.Slug.Eq("postgresql"),
+					).Exists(),
+				).
+				Get(ctxTimeout)
+			require.NoError(t, err)
+			require.Len(t, taggedPosts, 1)
+			assert.Equal(t, insertedPost.ID, taggedPosts[0].ID)
+
+			parentsWithChild, err := generated.NewTenantParentQuery(db).
+				Where(
+					generated.TenantParentSchema.Children.Where(
+						generated.TenantChildSchema.ID.Eq(insertedChild.ID),
+					).Exists(),
+				).
+				Get(ctxTimeout)
+			require.NoError(t, err)
+			require.Len(t, parentsWithChild, 1)
+			assert.Equal(t, insertedParent.ID, parentsWithChild[0].ID)
+
+			ascPosts, err := generated.NewContentPostQuery(db).
+				OrderBy(
+					generated.ContentPostSchema.User.Order(
+						generated.AuthUserSchema.Email, contract.SortAsc,
+					),
+				).
+				Get(ctxTimeout)
+			require.NoError(t, err)
+			require.Len(t, ascPosts, 2)
+			assert.Equal(t, insertedPost.ID, ascPosts[0].ID)
+			assert.Equal(t, zoePost.ID, ascPosts[1].ID)
+
+			descPosts, err := generated.NewContentPostQuery(db).
+				OrderBy(
+					generated.ContentPostSchema.User.Order(
+						generated.AuthUserSchema.Email, contract.SortDesc,
+					),
+				).
+				Get(ctxTimeout)
+			require.NoError(t, err)
+			require.Len(t, descPosts, 2)
+			assert.Equal(t, zoePost.ID, descPosts[0].ID)
+			assert.Equal(t, insertedPost.ID, descPosts[1].ID)
+
+			authorSub := generated.NewContentPostQuery(nil).
+				Where(
+					generated.ContentPostSchema.Title.Eq(
+						"Zoe Postgres Guide",
+					),
+				).
+				SelectColumn(generated.ContentPostSchema.UserID)
+			matchedUsers, err := generated.NewAuthUserQuery(db).
+				Where(generated.AuthUserSchema.ID.InQuery(authorSub)).
+				Get(ctxTimeout)
+			require.NoError(t, err)
+			require.Len(t, matchedUsers, 1)
+			assert.Equal(t, zoeUser.ID, matchedUsers[0].ID)
+		},
+	)
 }

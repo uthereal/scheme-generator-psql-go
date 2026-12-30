@@ -87,18 +87,24 @@ func TestEmitter_renderTemplate(t *testing.T) {
 			outFile:  "schema.go",
 			data:     schemaPayload,
 			want: []string{
-				"type schemaNamespacePublic struct",
 				"type schemaTablePublicUser struct",
+				"var PublicUserSchema = schemaTablePublicUser{",
 				`Schema: "public"`,
 				`Table:  "users"`,
 			},
+			notWant: []string{"var Schema = struct", "schemaNamespace"},
 		},
 		{
 			name:     "table template",
 			tmplFile: tableTemplateFile,
 			outFile:  "table.go",
 			data:     schemaPayload,
-			want:     []string{`SchemaName: "public"`, `TableName:  "users"`},
+			want: []string{
+				"var PublicUserTable = contract.TableMetadata[PublicUser]{",
+				`SchemaName: "public"`,
+				`TableName:  "users"`,
+			},
+			notWant: []string{"var Table = struct"},
 		},
 		{
 			name:     "hydrate template",
@@ -106,15 +112,22 @@ func TestEmitter_renderTemplate(t *testing.T) {
 			outFile:  "hydrate.go",
 			data:     tablePayload,
 			want: []string{
-				"var Hydrate = struct", "tbl := Schema.Public.User",
+				"func HydratePublicUser(",
+				"tbl := PublicUserSchema",
 			},
+			notWant: []string{"var Hydrate = struct"},
 		},
 		{
 			name:     "dehydrate template",
 			tmplFile: dehydrateTemplateFile,
 			outFile:  "dehydrate.go",
 			data:     tablePayload,
-			want:     []string{"var Dehydrate = struct", "mutator.ID.IsSet"},
+			want: []string{
+				"func DehydratePublicUser(",
+				"tbl := PublicUserSchema",
+				"mutator.ID.IsSet",
+			},
+			notWant: []string{"var Dehydrate = struct"},
 		},
 		{
 			name:     "query template returns builder directly",
@@ -122,7 +135,11 @@ func TestEmitter_renderTemplate(t *testing.T) {
 			outFile:  "query.go",
 			data:     tablePayload,
 			want: []string{
-				"func NewPublicUserQuery(", "return orm.NewQueryBuilder[",
+				"func NewPublicUserQuery(",
+				"return orm.NewQueryBuilder[",
+				"PublicUserTable,",
+				"HydratePublicUser,",
+				"DehydratePublicUser,",
 			},
 		},
 		{

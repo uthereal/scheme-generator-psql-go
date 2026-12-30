@@ -39,13 +39,123 @@ func TestEmitter_EmitSchemas(t *testing.T) {
 					t, filepath.Join(outDir, "relations.go"),
 				)
 				assert.Contains(t, rels, "func init()")
-				assert.Contains(t, rels, "Schema.Public.Post.User")
+				assert.Contains(t, rels, "func initRelationsPublicPost()")
+				assert.Contains(t, rels, "func initRelationsPublicUser()")
+				assert.Contains(t, rels, "PublicPostSchema.User")
+				assert.Contains(
+					t, rels,
+					"LocalKeyColumns: []contract.Column[PublicPost]{\n"+
+						"\t\t\t\tPublicPostSchema.UserID,\n\t\t\t}",
+				)
+				assert.Contains(
+					t, rels,
+					"LocalKeyColumns: []contract.Column[PublicUser]{\n"+
+						"\t\t\t\tPublicUserSchema.ID,\n\t\t\t}",
+				)
 
 				models := assertValidGoFile(
 					t, filepath.Join(outDir, "models.go"),
 				)
 				assert.Contains(t, models, "type PublicUser struct")
 				assert.Contains(t, models, "type PublicPost struct")
+			},
+		},
+		{
+			name: "composite HasOne/BelongsTo and BelongsToMany emit local keys",
+			schemas: func(t *testing.T) []*ast.Schema {
+				sc := &ast.Schema{
+					Name:   "public",
+					Tables: make(map[string]*ast.Table),
+				}
+				tenantIDCol := &ast.Column{Name: "tenant_id", Type: "int4"}
+				idCol := &ast.Column{Name: "id", Type: "int4"}
+				parentIDCol := &ast.Column{Name: "parent_id", Type: "int4"}
+
+				parents := &ast.Table{
+					Name:       "parents",
+					Schema:     sc,
+					Columns:    []*ast.Column{tenantIDCol, idCol},
+					PrimaryKey: []*ast.Column{tenantIDCol, idCol},
+				}
+				details := &ast.Table{
+					Name:       "details",
+					Schema:     sc,
+					Columns:    []*ast.Column{idCol, tenantIDCol, parentIDCol},
+					PrimaryKey: []*ast.Column{idCol},
+				}
+				tags := &ast.Table{
+					Name:       "tags",
+					Schema:     sc,
+					Columns:    []*ast.Column{idCol},
+					PrimaryKey: []*ast.Column{idCol},
+				}
+
+				details.BelongsTo = []*ast.RelationBelongsTo{
+					{
+						Name:           "Parent",
+						FieldName:      "Parent",
+						ParentModel:    "PublicDetail",
+						ChildModel:     "PublicParent",
+						ChildMutator:   "PublicParentMutator",
+						ChildTable:     parents,
+						ForeignKeyCols: []*ast.Column{tenantIDCol, parentIDCol},
+						LocalKeyCols:   []*ast.Column{tenantIDCol, idCol},
+					},
+				}
+				parents.HasOne = []*ast.RelationHasOne{
+					{
+						Name:           "PublicDetail",
+						FieldName:      "PublicDetail",
+						ParentModel:    "PublicParent",
+						ChildModel:     "PublicDetail",
+						ChildMutator:   "PublicDetailMutator",
+						ChildTable:     details,
+						ForeignKeyCols: []*ast.Column{tenantIDCol, parentIDCol},
+						LocalKeyCols:   []*ast.Column{tenantIDCol, idCol},
+					},
+				}
+				details.BelongsToMany = []*ast.RelationBelongsToMany{
+					{
+						Name:               "Tags",
+						FieldName:          "Tags",
+						ParentModel:        "PublicDetail",
+						ChildModel:         "PublicTag",
+						ChildMutator:       "PublicTagMutator",
+						ChildTable:         tags,
+						JoinTableSchema:    "public",
+						JoinTable:          "detail_tags",
+						JoinTableFK1:       "detail_id",
+						JoinTableFK2:       "tag_id",
+						ChildForeignKeyCol: idCol,
+						ParentKeyCol:       idCol,
+					},
+				}
+
+				sc.Tables["parents"] = parents
+				sc.Tables["details"] = details
+				sc.Tables["tags"] = tags
+				return []*ast.Schema{sc}
+			},
+			files: baseFiles,
+			verify: func(t *testing.T, outDir string) {
+				rels := assertValidGoFile(
+					t, filepath.Join(outDir, "relations.go"),
+				)
+				assert.Contains(
+					t, rels,
+					"LocalKeyColumns: []contract.Column[PublicDetail]{\n"+
+						"\t\t\t\tPublicDetailSchema.TenantID,\n"+
+						"\t\t\t\tPublicDetailSchema.ParentID,\n\t\t\t}",
+				)
+				assert.Contains(
+					t, rels,
+					"LocalKeyColumns: []contract.Column[PublicParent]{\n"+
+						"\t\t\t\tPublicParentSchema.TenantID,\n"+
+						"\t\t\t\tPublicParentSchema.ID,\n\t\t\t}",
+				)
+				assert.Regexp(
+					t, `LocalKeyColumn:\s+PublicDetailSchema\.ID,`, rels,
+				)
 			},
 		},
 		{
@@ -110,8 +220,11 @@ func TestEmitter_EmitSchemas(t *testing.T) {
 				scSrc := assertValidGoFile(
 					t, filepath.Join(outDir, "schema.go"),
 				)
-				assert.Contains(t, scSrc, "type schemaNamespacePublicUser")
 				assert.Contains(t, scSrc, "type schemaTablePublicUser")
+				assert.Contains(
+					t, scSrc, "var PublicUserSchema = schemaTablePublicUser{",
+				)
+				assert.NotContains(t, scSrc, "var Schema = struct")
 			},
 		},
 		{

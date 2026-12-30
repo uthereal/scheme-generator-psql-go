@@ -17,28 +17,8 @@ import (
 	// {{ $modelName }} represents a model for {{ $tbl.Name }}.
 	{{- end }}
 	type {{ $modelName }} struct {
-		{{- if $tbl.Columns }}
-		// Model fields
-		{{- range $tbl.Columns }}
-			{{ .ToGoPascalName }} {{ .ToModelType }}
-		{{- end }}
-		{{- end }}
-
-		{{- if or $tbl.BelongsTo $tbl.HasOne $tbl.HasMany $tbl.BelongsToMany }}
-
-		// Relations
-		{{- range $tbl.BelongsTo }}
-			{{ .FieldName }} *{{ .ChildModel }}
-		{{- end }}
-		{{- range $tbl.HasOne }}
-			{{ .FieldName }} *{{ .ChildModel }}
-		{{- end }}
-		{{- range $tbl.HasMany }}
-			{{ .FieldName }} []*{{ .ChildModel }}
-		{{- end }}
-		{{- range $tbl.BelongsToMany }}
-			{{ .FieldName }} []*{{ .ChildModel }}
-		{{- end }}
+		{{- range $tbl.AlignedModelFields }}
+			{{ .Name }} {{ .GoType }}
 		{{- end }}
 	}
 {{- end }}

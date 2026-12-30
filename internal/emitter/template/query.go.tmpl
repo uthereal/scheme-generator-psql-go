@@ -7,8 +7,7 @@ import (
 )
 {{- range $tbl := .Tables }}
 	{{- if $tbl.Schema }}
-	{{- $mName := $tbl.ToGoModelName }}
-	{{- $tName := $tbl.ToGoTableName }}
+		{{- $mName := $tbl.ToGoModelName }}
 
 	// New{{ $mName }}Query constructs a QueryBuilder.
 	func New{{ $mName }}Query(
@@ -24,9 +23,9 @@ import (
 		](
 			db,
 			compiler,
-			Table.{{ $tbl.Schema.ToGoPascalName }}.{{ $tName }},
-			Hydrate.{{ $mName }},
-			Dehydrate.{{ $mName }},
+			{{ $mName }}Table,
+			Hydrate{{ $mName }},
+			Dehydrate{{ $mName }},
 		)
 	}
 	{{- end }}

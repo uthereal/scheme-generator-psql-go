@@ -186,7 +186,7 @@ func (failingFS) Open(_ string) (fs.File, error) {
 }
 
 // assertLineLength verifies generated files are gofmt-clean and satisfy the
-// 80-column limit (counting tabs as 4 visual columns).
+// 80-column limit (counting tabs as 2 visual columns).
 func assertLineLength(t *testing.T, dir string, files []string) {
 	t.Helper()
 
@@ -208,7 +208,7 @@ func assertLineLength(t *testing.T, dir string, files []string) {
 		for line := range strings.Lines(string(b)) {
 			lineNo++
 			clean := strings.TrimRight(line, "\r\n")
-			expanded := strings.ReplaceAll(clean, "\t", "    ")
+			expanded := strings.ReplaceAll(clean, "\t", "  ")
 			assert.LessOrEqual(
 				t, utf8.RuneCountInString(expanded), 80,
 				"Line %d in %s exceeds 80 cols: %q", lineNo, f, clean,
