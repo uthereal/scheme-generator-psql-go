@@ -364,7 +364,7 @@ func formatSingleParamColumn(baseColType string) queryColumnFunc {
 		if col.IsNullable {
 			colType = "Nullable" + baseColType
 		}
-		return fmt.Sprintf("column.%s[%s]", colType, modelName)
+		return fmt.Sprintf("column.%s[*%s]", colType, modelName)
 	}
 }
 
@@ -374,13 +374,13 @@ func formatSingleParamColumn(baseColType string) queryColumnFunc {
 func formatTwoParamColumn(
 	colType string, modelName string, elemType string, colFieldLen int,
 ) string {
-	inline := fmt.Sprintf("column.%s[%s, %s]", colType, modelName, elemType)
+	inline := fmt.Sprintf("column.%s[*%s, %s]", colType, modelName, elemType)
 	if len(inline) <= maxInlineColumnLen &&
 		schemaFieldOverhead+colFieldLen+len(inline) <= 80 {
 		return inline
 	}
 	return fmt.Sprintf(
-		"column.%s[\n\t\t\t\t%s,\n\t\t\t\t%s,\n\t\t\t]",
+		"column.%s[\n\t\t\t\t*%s,\n\t\t\t\t%s,\n\t\t\t]",
 		colType, modelName, elemType,
 	)
 }

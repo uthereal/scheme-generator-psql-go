@@ -44,12 +44,12 @@ func TestEmitter_EmitSchemas(t *testing.T) {
 				assert.Contains(t, rels, "PublicPostSchema.User")
 				assert.Contains(
 					t, rels,
-					"LocalKeyColumns: []contract.Column[PublicPost]{\n"+
+					"LocalKeyColumns: []contract.Column[*PublicPost]{\n"+
 						"\t\t\t\tPublicPostSchema.UserID,\n\t\t\t}",
 				)
 				assert.Contains(
 					t, rels,
-					"LocalKeyColumns: []contract.Column[PublicUser]{\n"+
+					"LocalKeyColumns: []contract.Column[*PublicUser]{\n"+
 						"\t\t\t\tPublicUserSchema.ID,\n\t\t\t}",
 				)
 
@@ -143,13 +143,13 @@ func TestEmitter_EmitSchemas(t *testing.T) {
 				)
 				assert.Contains(
 					t, rels,
-					"LocalKeyColumns: []contract.Column[PublicDetail]{\n"+
+					"LocalKeyColumns: []contract.Column[*PublicDetail]{\n"+
 						"\t\t\t\tPublicDetailSchema.TenantID,\n"+
 						"\t\t\t\tPublicDetailSchema.ParentID,\n\t\t\t}",
 				)
 				assert.Contains(
 					t, rels,
-					"LocalKeyColumns: []contract.Column[PublicParent]{\n"+
+					"LocalKeyColumns: []contract.Column[*PublicParent]{\n"+
 						"\t\t\t\tPublicParentSchema.TenantID,\n"+
 						"\t\t\t\tPublicParentSchema.ID,\n\t\t\t}",
 				)

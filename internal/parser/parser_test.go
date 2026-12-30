@@ -781,7 +781,7 @@ func TestParseDDL_EnumResolution(t *testing.T) {
 	assert.Equal(t, "NexusFranchiseInquiryStatus", colStatus.ToModelType())
 	assert.Equal(
 		t,
-		"column.StringColumn[\n\t\t\t\tNexusFranchiseInquiry,\n"+
+		"column.StringColumn[\n\t\t\t\t*NexusFranchiseInquiry,\n"+
 			"\t\t\t\tNexusFranchiseInquiryStatus,\n\t\t\t]",
 		colStatus.ToQueryColumnType("NexusFranchiseInquiry"),
 	)
@@ -792,7 +792,7 @@ func TestParseDDL_EnumResolution(t *testing.T) {
 	assert.Equal(t, "*NexusFranchiseInquiryStatus", colBackup.ToModelType())
 	assert.Equal(
 		t,
-		"column.NullableStringColumn[\n\t\t\t\tNexusFranchiseInquiry,\n"+
+		"column.NullableStringColumn[\n\t\t\t\t*NexusFranchiseInquiry,\n"+
 			"\t\t\t\tNexusFranchiseInquiryStatus,\n\t\t\t]",
 		colBackup.ToQueryColumnType("NexusFranchiseInquiry"),
 	)
@@ -803,7 +803,7 @@ func TestParseDDL_EnumResolution(t *testing.T) {
 	assert.Equal(t, "[]NexusFranchiseInquiryStatus", colAll.ToModelType())
 	assert.Equal(
 		t,
-		"column.ArrayColumn[\n\t\t\t\tNexusFranchiseInquiry,\n"+
+		"column.ArrayColumn[\n\t\t\t\t*NexusFranchiseInquiry,\n"+
 			"\t\t\t\tNexusFranchiseInquiryStatus,\n\t\t\t]",
 		colAll.ToQueryColumnType("NexusFranchiseInquiry"),
 	)

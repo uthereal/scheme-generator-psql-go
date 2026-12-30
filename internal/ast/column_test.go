@@ -310,7 +310,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "id",
 				Type: "uuid",
 			},
-			want: "column.UUIDColumn[User]",
+			want: "column.UUIDColumn[*User]",
 		},
 		{
 			name:      "nullable uuid column",
@@ -320,7 +320,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "uuid",
 				IsNullable: true,
 			},
-			want: "column.NullableUUIDColumn[User]",
+			want: "column.NullableUUIDColumn[*User]",
 		},
 		{
 			name:      "nullable numeric",
@@ -330,7 +330,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "integer",
 				IsNullable: true,
 			},
-			want: "column.NullableNumericColumn[User, int32]",
+			want: "column.NullableNumericColumn[*User, int32]",
 		},
 		{
 			name:      "non-nullable numeric",
@@ -339,7 +339,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "count",
 				Type: "bigint",
 			},
-			want: "column.NumericColumn[User, int64]",
+			want: "column.NumericColumn[*User, int64]",
 		},
 		{
 			name:      "string column",
@@ -348,7 +348,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "email",
 				Type: "varchar",
 			},
-			want: "column.StringColumn[User, string]",
+			want: "column.StringColumn[*User, string]",
 		},
 		{
 			name:      "nullable string column",
@@ -358,7 +358,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "text",
 				IsNullable: true,
 			},
-			want: "column.NullableStringColumn[User, string]",
+			want: "column.NullableStringColumn[*User, string]",
 		},
 		{
 			name:      "timestamp column",
@@ -367,7 +367,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "created_at",
 				Type: "timestamptz",
 			},
-			want: "column.TimestampColumn[User, time.Time]",
+			want: "column.TimestampColumn[*User, time.Time]",
 		},
 		{
 			name:      "array column",
@@ -377,7 +377,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:    "text",
 				IsArray: true,
 			},
-			want: "column.ArrayColumn[User, string]",
+			want: "column.ArrayColumn[*User, string]",
 		},
 		{
 			name:      "nullable array column",
@@ -388,7 +388,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				IsArray:    true,
 				IsNullable: true,
 			},
-			want: "column.NullableArrayColumn[User, string]",
+			want: "column.NullableArrayColumn[*User, string]",
 		},
 		{
 			name:      "json column",
@@ -397,7 +397,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "metadata",
 				Type: "jsonb",
 			},
-			want: "column.JSONColumn[User, []byte]",
+			want: "column.JSONColumn[*User, []byte]",
 		},
 		{
 			name:      "nullable json column",
@@ -407,7 +407,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "jsonb",
 				IsNullable: true,
 			},
-			want: "column.NullableJSONColumn[User, []byte]",
+			want: "column.NullableJSONColumn[*User, []byte]",
 		},
 		{
 			name:      "bytea column",
@@ -416,7 +416,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "data",
 				Type: "bytea",
 			},
-			want: "column.ByteColumn[User]",
+			want: "column.ByteColumn[*User]",
 		},
 		{
 			name:      "nullable bytea column",
@@ -426,7 +426,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "bytea",
 				IsNullable: true,
 			},
-			want: "column.NullableByteColumn[User]",
+			want: "column.NullableByteColumn[*User]",
 		},
 		{
 			name:      "custom enum column",
@@ -436,7 +436,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "user_status",
 				CustomType: ast.CustomEnum,
 			},
-			want: "column.StringColumn[User, UserStatus]",
+			want: "column.StringColumn[*User, UserStatus]",
 		},
 		{
 			name:      "nullable custom enum column",
@@ -447,7 +447,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				CustomType: ast.CustomEnum,
 				IsNullable: true,
 			},
-			want: "column.NullableStringColumn[User, UserStatus]",
+			want: "column.NullableStringColumn[*User, UserStatus]",
 		},
 		{
 			name:      "custom domain column",
@@ -457,7 +457,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "positive_int",
 				CustomType: ast.CustomDomain,
 			},
-			want: "column.Column[User, PositiveInt]",
+			want: "column.Column[*User, PositiveInt]",
 		},
 		{
 			name:      "nullable custom domain column",
@@ -468,7 +468,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				CustomType: ast.CustomDomain,
 				IsNullable: true,
 			},
-			want: "column.NullableColumn[User, PositiveInt]",
+			want: "column.NullableColumn[*User, PositiveInt]",
 		},
 		{
 			name:      "inet column",
@@ -477,7 +477,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "ip",
 				Type: "inet",
 			},
-			want: "column.Column[User, netip.Addr]",
+			want: "column.Column[*User, netip.Addr]",
 		},
 		{
 			name:      "nullable inet column",
@@ -487,7 +487,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "inet",
 				IsNullable: true,
 			},
-			want: "column.NullableColumn[User, netip.Addr]",
+			want: "column.NullableColumn[*User, netip.Addr]",
 		},
 		{
 			name:      "cidr column",
@@ -496,7 +496,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "net",
 				Type: "cidr",
 			},
-			want: "column.Column[User, netip.Prefix]",
+			want: "column.Column[*User, netip.Prefix]",
 		},
 		{
 			name:      "nullable cidr column",
@@ -506,7 +506,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "cidr",
 				IsNullable: true,
 			},
-			want: "column.NullableColumn[User, netip.Prefix]",
+			want: "column.NullableColumn[*User, netip.Prefix]",
 		},
 		{
 			name:      "macaddr column",
@@ -515,7 +515,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "mac",
 				Type: "macaddr",
 			},
-			want: "column.Column[User, net.HardwareAddr]",
+			want: "column.Column[*User, net.HardwareAddr]",
 		},
 		{
 			name:      "nullable macaddr column",
@@ -525,7 +525,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "macaddr",
 				IsNullable: true,
 			},
-			want: "column.NullableColumn[User, net.HardwareAddr]",
+			want: "column.NullableColumn[*User, net.HardwareAddr]",
 		},
 		{
 			name:      "pg_lsn column",
@@ -534,7 +534,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "lsn",
 				Type: "pg_lsn",
 			},
-			want: "column.Column[User, uint64]",
+			want: "column.Column[*User, uint64]",
 		},
 		{
 			name:      "nullable pg_lsn column",
@@ -544,7 +544,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "pg_lsn",
 				IsNullable: true,
 			},
-			want: "column.NullableColumn[User, uint64]",
+			want: "column.NullableColumn[*User, uint64]",
 		},
 		{
 			name:      "varbit column",
@@ -553,7 +553,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "bits",
 				Type: "varbit",
 			},
-			want: "column.Column[User, pgtype.Bits]",
+			want: "column.Column[*User, pgtype.Bits]",
 		},
 		{
 			name:      "nullable varbit column",
@@ -563,7 +563,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "varbit",
 				IsNullable: true,
 			},
-			want: "column.NullableColumn[User, pgtype.Bits]",
+			want: "column.NullableColumn[*User, pgtype.Bits]",
 		},
 		{
 			name:      "interval column",
@@ -572,7 +572,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Name: "duration",
 				Type: "interval",
 			},
-			want: "column.IntervalColumn[User, pgtype.Interval]",
+			want: "column.IntervalColumn[*User, pgtype.Interval]",
 		},
 		{
 			name:      "nullable interval column",
@@ -582,7 +582,7 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "interval",
 				IsNullable: true,
 			},
-			want: "column.NullableIntervalColumn[User, pgtype.Interval]",
+			want: "column.NullableIntervalColumn[*User, pgtype.Interval]",
 		},
 		{
 			name:      "long custom enum wraps type parameters",
@@ -596,13 +596,13 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 					Schema: &ast.Schema{Name: "nexus"},
 				},
 			},
-			want: "column.StringColumn[\n\t\t\t\tNexusFranchiseInquiry,\n\t\t\t\tNexusFranchiseInquiryStatus,\n\t\t\t]",
+			want: "column.StringColumn[\n\t\t\t\t*NexusFranchiseInquiry,\n\t\t\t\tNexusFranchiseInquiryStatus,\n\t\t\t]",
 		},
 		{
 			name:      "time maps to Column with pgtype.Time",
 			modelName: "Shop",
 			col:       ast.Column{Name: "opens_at", Type: "time"},
-			want:      "column.Column[Shop, pgtype.Time]",
+			want:      "column.Column[*Shop, pgtype.Time]",
 		},
 		{
 			name:      "nullable timestamp maps to NullableColumn",
@@ -612,13 +612,13 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "timestamptz",
 				IsNullable: true,
 			},
-			want: "column.NullableColumn[Post, time.Time]",
+			want: "column.NullableColumn[*Post, time.Time]",
 		},
 		{
 			name:      "numeric maps to DecimalColumn",
 			modelName: "Item",
 			col:       ast.Column{Name: "price", Type: "numeric"},
-			want:      "column.DecimalColumn[Item, pgtype.Numeric]",
+			want:      "column.DecimalColumn[*Item, pgtype.Numeric]",
 		},
 		{
 			name:      "nullable numeric maps to NullableColumn",
@@ -628,13 +628,13 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "numeric",
 				IsNullable: true,
 			},
-			want: "column.NullableColumn[Item, pgtype.Numeric]",
+			want: "column.NullableColumn[*Item, pgtype.Numeric]",
 		},
 		{
 			name:      "point maps to GeoColumn",
 			modelName: "Place",
 			col:       ast.Column{Name: "loc", Type: "point"},
-			want:      "column.GeoColumn[Place, pgtype.Point]",
+			want:      "column.GeoColumn[*Place, pgtype.Point]",
 		},
 		{
 			name:      "nullable point maps to NullableGeoColumn",
@@ -644,19 +644,19 @@ func TestColumn_ToQueryColumnType(t *testing.T) {
 				Type:       "point",
 				IsNullable: true,
 			},
-			want: "column.NullableGeoColumn[Place, pgtype.Point]",
+			want: "column.NullableGeoColumn[*Place, pgtype.Point]",
 		},
 		{
 			name:      "money maps to StringColumn",
 			modelName: "Order",
 			col:       ast.Column{Name: "total", Type: "money"},
-			want:      "column.StringColumn[Order, string]",
+			want:      "column.StringColumn[*Order, string]",
 		},
 		{
 			name:      "unknown type falls back to Column",
 			modelName: "Doc",
 			col:       ast.Column{Name: "body", Type: "tsvector"},
-			want:      "column.Column[Doc, string]",
+			want:      "column.Column[*Doc, string]",
 		},
 	}
 

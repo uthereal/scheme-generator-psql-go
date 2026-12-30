@@ -58,22 +58,22 @@ func TestRun(t *testing.T) {
 				require.NoError(t, err)
 				schemaStr := string(schemaBytes)
 				assert.Contains(
-					t, schemaStr, "column.Column[PublicDevice, netip.Addr]",
+					t, schemaStr, "column.Column[*PublicDevice, netip.Addr]",
 				)
 				assert.Contains(
 					t, schemaStr,
-					"column.NullableColumn[PublicDevice, netip.Addr]",
+					"column.NullableColumn[*PublicDevice, netip.Addr]",
 				)
 				assert.Contains(
-					t, schemaStr, "column.Column[PublicDevice, netip.Prefix]",
-				)
-				assert.Contains(
-					t, schemaStr,
-					"column.NullableColumn[PublicDevice, netip.Prefix]",
+					t, schemaStr, "column.Column[*PublicDevice, netip.Prefix]",
 				)
 				assert.Contains(
 					t, schemaStr,
-					"column.Column[PublicDevice, net.HardwareAddr]",
+					"column.NullableColumn[*PublicDevice, netip.Prefix]",
+				)
+				assert.Contains(
+					t, schemaStr,
+					"column.Column[*PublicDevice, net.HardwareAddr]",
 				)
 				assert.Contains(t, schemaStr, "NullableIntervalColumn")
 
@@ -84,12 +84,12 @@ func TestRun(t *testing.T) {
 				relStr := string(relBytes)
 				assert.Contains(
 					t, relStr,
-					"LocalKeyColumns: []contract.Column[PublicPost]{\n"+
+					"LocalKeyColumns: []contract.Column[*PublicPost]{\n"+
 						"\t\t\t\tPublicPostSchema.AuthorID,\n\t\t\t}",
 				)
 				assert.Contains(
 					t, relStr,
-					"LocalKeyColumns: []contract.Column[PublicUser]{\n"+
+					"LocalKeyColumns: []contract.Column[*PublicUser]{\n"+
 						"\t\t\t\tPublicUserSchema.ID,\n\t\t\t}",
 				)
 				assert.Regexp(
@@ -121,13 +121,13 @@ func TestRun(t *testing.T) {
 				assert.Contains(t, content, "[]any{")
 				assert.Contains(
 					t, content,
-					"LocalKeyColumns: []contract.Column[PublicChild]{\n"+
+					"LocalKeyColumns: []contract.Column[*PublicChild]{\n"+
 						"\t\t\t\tPublicChildSchema.TenantID,\n"+
 						"\t\t\t\tPublicChildSchema.ParentID,\n\t\t\t}",
 				)
 				assert.Contains(
 					t, content,
-					"LocalKeyColumns: []contract.Column[PublicParent]{\n"+
+					"LocalKeyColumns: []contract.Column[*PublicParent]{\n"+
 						"\t\t\t\tPublicParentSchema.TenantID,\n"+
 						"\t\t\t\tPublicParentSchema.ID,\n\t\t\t}",
 				)
@@ -160,7 +160,7 @@ func TestRun(t *testing.T) {
 					"var NexusUserSchema = schemaTableNexusUser{",
 				)
 				assert.Contains(
-					t, string(schemaBytes), "column.UUIDColumn[NexusUser]",
+					t, string(schemaBytes), "column.UUIDColumn[*NexusUser]",
 				)
 			},
 		},

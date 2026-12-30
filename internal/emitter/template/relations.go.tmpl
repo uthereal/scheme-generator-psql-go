@@ -31,14 +31,14 @@ func initRelations{{ $mName }}() {
 						{{ $rel.ChildMutator }},
 					]{
 						LocalKeyColumns: []contract.Column[
-							{{ $rel.ParentModel }},
+							*{{ $rel.ParentModel }},
 						]{
 							{{- range $col := $rel.ForeignKeyCols }}
 								{{ $mName }}Schema.{{ $col.ToGoPascalName }},
 							{{- end }}
 						},
 						ForeignKeyColumns: []contract.Column[
-							{{ $rel.ChildModel }},
+							*{{ $rel.ChildModel }},
 						]{
 							{{- range $col := $rel.LocalKeyCols }}
 								{{ $rel.ChildModel }}Schema.{{ $col.ToGoPascalName }},
@@ -96,14 +96,14 @@ func initRelations{{ $mName }}() {
 						{{ $rel.ChildMutator }},
 					]{
 						LocalKeyColumns: []contract.Column[
-							{{ $rel.ParentModel }},
+							*{{ $rel.ParentModel }},
 						]{
 							{{- range $col := $rel.LocalKeyCols }}
 								{{ $mName }}Schema.{{ $col.ToGoPascalName }},
 							{{- end }}
 						},
 						ForeignKeyColumns: []contract.Column[
-							{{ $rel.ChildModel }},
+							*{{ $rel.ChildModel }},
 						]{
 							{{- range $col := $rel.ForeignKeyCols }}
 								{{ $rel.ChildModel }}Schema.{{ $col.ToGoPascalName }},
@@ -161,14 +161,14 @@ func initRelations{{ $mName }}() {
 						{{ $rel.ChildMutator }},
 					]{
 						LocalKeyColumns: []contract.Column[
-							{{ $rel.ParentModel }},
+							*{{ $rel.ParentModel }},
 						]{
 							{{- range $col := $rel.LocalKeyCols }}
 								{{ $mName }}Schema.{{ $col.ToGoPascalName }},
 							{{- end }}
 						},
 						ForeignKeyColumns: []contract.Column[
-							{{ $rel.ChildModel }},
+							*{{ $rel.ChildModel }},
 						]{
 							{{- range $col := $rel.ForeignKeyCols }}
 								{{ $rel.ChildModel }}Schema.{{ $col.ToGoPascalName }},

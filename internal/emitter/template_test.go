@@ -100,7 +100,7 @@ func TestEmitter_renderTemplate(t *testing.T) {
 			outFile:  "table.go",
 			data:     schemaPayload,
 			want: []string{
-				"var PublicUserTable = contract.TableMetadata[PublicUser]{",
+				"var PublicUserTable = contract.TableMetadata[*PublicUser]{",
 				`SchemaName: "public"`,
 				`TableName:  "users"`,
 			},

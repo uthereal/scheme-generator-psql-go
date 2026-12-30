@@ -9,10 +9,10 @@ import (
 
 // {{ $mName }}Table defines the table metadata for
 // {{ $sc.Name }}.{{ $tbl.Name }}.
-var {{ $mName }}Table = contract.TableMetadata[{{ $mName }}]{
+var {{ $mName }}Table = contract.TableMetadata[*{{ $mName }}]{
 	SchemaName: {{ printf "%q" $sc.Name }},
 	TableName:  {{ printf "%q" $tbl.Name }},
-	DefaultColumns: []contract.Column[{{ $mName }}]{
+	DefaultColumns: []contract.Column[*{{ $mName }}]{
 		{{- range $col := $tbl.Columns }}
 			{{ $mName }}Schema.{{ $col.ToGoPascalName }},
 		{{- end }}
