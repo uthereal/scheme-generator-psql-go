@@ -26,7 +26,13 @@ import (
 func Test_Integration_GeneratedFieldAlignment(t *testing.T) {
 	t.Parallel()
 
+	ctxTimeout, cancelTimeout := context.WithTimeout(
+		t.Context(), 30*time.Second,
+	)
+	defer cancelTimeout()
+
 	cfg := &packages.Config{
+		Context: ctxTimeout,
 		Mode: packages.NeedName | packages.NeedFiles |
 			packages.NeedSyntax | packages.NeedTypes |
 			packages.NeedTypesInfo | packages.NeedTypesSizes,
@@ -522,6 +528,7 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 				Where(generated.AuthUserSchema.ContentPosts.Exists()).
 				Get(ctxTimeout)
 			require.NoError(t, err)
+			require.Len(t, usersWithPosts, 2)
 			assert.ElementsMatch(
 				t,
 				[]int64{insertedUser.ID, zoeUser.ID},
@@ -588,6 +595,7 @@ func Test_Integration_RealPostgres_KitchenSink(t *testing.T) {
 					),
 				).
 				SelectColumn(generated.ContentPostSchema.UserID)
+
 			matchedUsers, err := generated.NewAuthUserQuery(db).
 				Where(generated.AuthUserSchema.ID.InQuery(authorSub)).
 				Get(ctxTimeout)

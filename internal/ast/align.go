@@ -70,6 +70,7 @@ func fieldLayoutForGoType(goType string) fieldLayout {
 			ptrBytes: wordSize64,
 		}
 	}
+
 	if strings.HasPrefix(goType, "[]") {
 		return fieldLayout{
 			size:     sliceSize64,
@@ -77,15 +78,17 @@ func fieldLayoutForGoType(goType string) fieldLayout {
 			ptrBytes: wordSize64,
 		}
 	}
+
 	layout, ok := mapModelTypeToFieldLayout[goType]
-	if ok {
-		return layout
+	if !ok {
+		return fieldLayout{
+			size:     stringSize64,
+			align:    wordSize64,
+			ptrBytes: wordSize64,
+		}
 	}
-	return fieldLayout{
-		size:     stringSize64,
-		align:    wordSize64,
-		ptrBytes: wordSize64,
-	}
+
+	return layout
 }
 
 // mutatorFieldLayout computes the 64-bit layout of contract.Set[T]
@@ -95,6 +98,7 @@ func mutatorFieldLayout(val fieldLayout) fieldLayout {
 	if val.ptrBytes > 0 {
 		ptrBytes = val.align + val.ptrBytes
 	}
+
 	return fieldLayout{
 		size:     val.align + val.size,
 		align:    val.align,
@@ -105,15 +109,6 @@ func mutatorFieldLayout(val fieldLayout) fieldLayout {
 // compareStructFields orders fields using the optimalOrder criteria from
 // golang.org/x/tools/go/analysis/passes/fieldalignment.
 func compareStructFields(a StructField, b StructField) int {
-	aZero := a.layout.size == 0
-	bZero := b.layout.size == 0
-	if aZero != bZero {
-		if aZero {
-			return -1
-		}
-		return 1
-	}
-
 	alignCmp := cmp.Compare(b.layout.align, a.layout.align)
 	if alignCmp != 0 {
 		return alignCmp
@@ -125,6 +120,7 @@ func compareStructFields(a StructField, b StructField) int {
 		if aHasPtr {
 			return -1
 		}
+
 		return 1
 	}
 
@@ -137,11 +133,10 @@ func compareStructFields(a StructField, b StructField) int {
 		}
 	}
 
-	sizeCmp := cmp.Compare(b.layout.size, a.layout.size)
-	if sizeCmp != 0 {
-		return sizeCmp
-	}
-	return cmp.Compare(a.Name, b.Name)
+	return cmp.Or(
+		cmp.Compare(b.layout.size, a.layout.size),
+		cmp.Compare(a.Name, b.Name),
+	)
 }
 
 // AlignedModelFields returns all model column and relation fields sorted for
@@ -159,6 +154,7 @@ func (t *Table) AlignedModelFields() []StructField {
 			layout: fieldLayoutForGoType(goType),
 		})
 	}
+
 	for _, rel := range t.BelongsTo {
 		goType := "*" + rel.ChildModel
 		fields = append(fields, StructField{
@@ -167,6 +163,7 @@ func (t *Table) AlignedModelFields() []StructField {
 			layout: fieldLayoutForGoType(goType),
 		})
 	}
+
 	for _, rel := range t.HasOne {
 		goType := "*" + rel.ChildModel
 		fields = append(fields, StructField{
@@ -175,6 +172,7 @@ func (t *Table) AlignedModelFields() []StructField {
 			layout: fieldLayoutForGoType(goType),
 		})
 	}
+
 	for _, rel := range t.HasMany {
 		goType := "[]*" + rel.ChildModel
 		fields = append(fields, StructField{
@@ -183,6 +181,7 @@ func (t *Table) AlignedModelFields() []StructField {
 			layout: fieldLayoutForGoType(goType),
 		})
 	}
+
 	for _, rel := range t.BelongsToMany {
 		goType := "[]*" + rel.ChildModel
 		fields = append(fields, StructField{
