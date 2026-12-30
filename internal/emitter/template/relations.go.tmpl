@@ -9,169 +9,235 @@ import (
 func init() {
 	{{- range $tbl := .Tables }}
 		{{- if and $tbl.Schema (or $tbl.BelongsTo $tbl.HasOne $tbl.HasMany $tbl.BelongsToMany) }}
-		{{- $tName := $tbl.ToGoTableName }}
-		{{- $scName := $tbl.Schema.ToGoPascalName }}
+			initRelations{{ $tbl.ToGoModelName }}()
+		{{- end }}
+	{{- end }}
+}
+{{- range $tbl := .Tables }}
+	{{- if and $tbl.Schema (or $tbl.BelongsTo $tbl.HasOne $tbl.HasMany $tbl.BelongsToMany) }}
+		{{- $mName := $tbl.ToGoModelName }}
+
+func initRelations{{ $mName }}() {
 		{{- range $rel := $tbl.BelongsTo }}
 			{{- if and $rel.ChildTable $rel.ChildTable.Schema }}
-			Schema.{{ $scName }}.{{ $tName }}.{{ $rel.FieldName }} = relation.BelongsTo[
-				{{ $rel.ParentModel }},
-				{{ $rel.ChildModel }},
-				{{ $rel.ChildMutator }},
-			]{
-				Relation: relation.Relation[
+				{{ $mName }}Schema.{{ $rel.FieldName }} = relation.BelongsTo[
 					{{ $rel.ParentModel }},
 					{{ $rel.ChildModel }},
 					{{ $rel.ChildMutator }},
 				]{
-					ForeignKeyColumns: []contract.Column[
+					Relation: relation.Relation[
+						{{ $rel.ParentModel }},
 						{{ $rel.ChildModel }},
+						{{ $rel.ChildMutator }},
 					]{
-						{{- range $col := $rel.LocalKeyCols }}
-							Schema.{{ $rel.ChildTable.Schema.ToGoPascalName }}.{{ $rel.ChildTable.ToGoTableName }}.{{ $col.ToGoPascalName }},
-						{{- end }}
-					},
-					ChildQueryFactory: New{{ $rel.ChildModel }}Query,
-					LocalKeyExtractor: func(
-						p *{{ $rel.ParentModel }},
-					) any {
-						{{- if eq (len $rel.ForeignKeyCols) 1 }}
-						return p.{{ (index $rel.ForeignKeyCols 0).ToGoPascalName }}
-						{{- else }}
-						return []any{
+						LocalKeyColumns: []contract.Column[
+							{{ $rel.ParentModel }},
+						]{
 							{{- range $col := $rel.ForeignKeyCols }}
-								p.{{ $col.ToGoPascalName }},
+								{{ $mName }}Schema.{{ $col.ToGoPascalName }},
 							{{- end }}
-						}
-						{{- end }}
-					},
-					ForeignKeyExtractor: func(
-						c *{{ $rel.ChildModel }},
-					) any {
-						{{- if eq (len $rel.LocalKeyCols) 1 }}
-						return c.{{ (index $rel.LocalKeyCols 0).ToGoPascalName }}
-						{{- else }}
-						return []any{
+						},
+						ForeignKeyColumns: []contract.Column[
+							{{ $rel.ChildModel }},
+						]{
 							{{- range $col := $rel.LocalKeyCols }}
-								c.{{ $col.ToGoPascalName }},
+								{{ $rel.ChildModel }}Schema.{{ $col.ToGoPascalName }},
 							{{- end }}
-						}
-						{{- end }}
+						},
+						ChildQueryFactory: New{{ $rel.ChildModel }}Query,
+						LocalKeyExtractor: func(
+							p *{{ $rel.ParentModel }},
+						) any {
+							{{- if eq (len $rel.ForeignKeyCols) 1 }}
+								return p.{{ (index $rel.ForeignKeyCols 0).ToGoPascalName }}
+							{{- else }}
+								return []any{
+									{{- range $col := $rel.ForeignKeyCols }}
+										p.{{ $col.ToGoPascalName }},
+									{{- end }}
+								}
+							{{- end }}
+						},
+						ForeignKeyExtractor: func(
+							c *{{ $rel.ChildModel }},
+						) any {
+							{{- if eq (len $rel.LocalKeyCols) 1 }}
+								return c.{{ (index $rel.LocalKeyCols 0).ToGoPascalName }}
+							{{- else }}
+								return []any{
+									{{- range $col := $rel.LocalKeyCols }}
+										c.{{ $col.ToGoPascalName }},
+									{{- end }}
+								}
+							{{- end }}
+						},
+						Hydrator: func(
+							p *{{ $rel.ParentModel }},
+							children []{{ $rel.ChildModel }},
+						) {
+							if len(children) > 0 {
+								p.{{ $rel.FieldName }} = &children[0]
+							}
+						},
 					},
-					Hydrator: func(
-						p *{{ $rel.ParentModel }},
-						children []{{ $rel.ChildModel }},
-					) {
-						if len(children) > 0 {
-							p.{{ $rel.FieldName }} = &children[0]
-						}
-					},
-				},
-			}
+				}
 			{{- end }}
 		{{- end }}
 		{{- range $rel := $tbl.HasOne }}
 			{{- if and $rel.ChildTable $rel.ChildTable.Schema }}
-			Schema.{{ $scName }}.{{ $tName }}.{{ $rel.FieldName }} = relation.HasOne[
-				{{ $rel.ParentModel }},
-				{{ $rel.ChildModel }},
-				{{ $rel.ChildMutator }},
-			]{
-				Relation: relation.Relation[
+				{{ $mName }}Schema.{{ $rel.FieldName }} = relation.HasOne[
 					{{ $rel.ParentModel }},
 					{{ $rel.ChildModel }},
 					{{ $rel.ChildMutator }},
 				]{
-					ForeignKeyColumns: []contract.Column[
+					Relation: relation.Relation[
+						{{ $rel.ParentModel }},
 						{{ $rel.ChildModel }},
+						{{ $rel.ChildMutator }},
 					]{
-						{{- range $col := $rel.ForeignKeyCols }}
-							Schema.{{ $rel.ChildTable.Schema.ToGoPascalName }}.{{ $rel.ChildTable.ToGoTableName }}.{{ $col.ToGoPascalName }},
-						{{- end }}
-					},
-					ChildQueryFactory: New{{ $rel.ChildModel }}Query,
-					LocalKeyExtractor: func(
-						p *{{ $rel.ParentModel }},
-					) any {
-						{{- if eq (len $rel.LocalKeyCols) 1 }}
-						return p.{{ (index $rel.LocalKeyCols 0).ToGoPascalName }}
-						{{- else }}
-						return []any{
+						LocalKeyColumns: []contract.Column[
+							{{ $rel.ParentModel }},
+						]{
 							{{- range $col := $rel.LocalKeyCols }}
-								p.{{ $col.ToGoPascalName }},
+								{{ $mName }}Schema.{{ $col.ToGoPascalName }},
 							{{- end }}
-						}
-						{{- end }}
-					},
-					ForeignKeyExtractor: func(
-						c *{{ $rel.ChildModel }},
-					) any {
-						{{- if eq (len $rel.ForeignKeyCols) 1 }}
-						return c.{{ (index $rel.ForeignKeyCols 0).ToGoPascalName }}
-						{{- else }}
-						return []any{
+						},
+						ForeignKeyColumns: []contract.Column[
+							{{ $rel.ChildModel }},
+						]{
 							{{- range $col := $rel.ForeignKeyCols }}
-								c.{{ $col.ToGoPascalName }},
+								{{ $rel.ChildModel }}Schema.{{ $col.ToGoPascalName }},
 							{{- end }}
-						}
-						{{- end }}
+						},
+						ChildQueryFactory: New{{ $rel.ChildModel }}Query,
+						LocalKeyExtractor: func(
+							p *{{ $rel.ParentModel }},
+						) any {
+							{{- if eq (len $rel.LocalKeyCols) 1 }}
+								return p.{{ (index $rel.LocalKeyCols 0).ToGoPascalName }}
+							{{- else }}
+								return []any{
+									{{- range $col := $rel.LocalKeyCols }}
+										p.{{ $col.ToGoPascalName }},
+									{{- end }}
+								}
+							{{- end }}
+						},
+						ForeignKeyExtractor: func(
+							c *{{ $rel.ChildModel }},
+						) any {
+							{{- if eq (len $rel.ForeignKeyCols) 1 }}
+								return c.{{ (index $rel.ForeignKeyCols 0).ToGoPascalName }}
+							{{- else }}
+								return []any{
+									{{- range $col := $rel.ForeignKeyCols }}
+										c.{{ $col.ToGoPascalName }},
+									{{- end }}
+								}
+							{{- end }}
+						},
+						Hydrator: func(
+							p *{{ $rel.ParentModel }},
+							children []{{ $rel.ChildModel }},
+						) {
+							if len(children) > 0 {
+								p.{{ $rel.FieldName }} = &children[0]
+							}
+						},
 					},
-					Hydrator: func(
-						p *{{ $rel.ParentModel }},
-						children []{{ $rel.ChildModel }},
-					) {
-						if len(children) > 0 {
-							p.{{ $rel.FieldName }} = &children[0]
-						}
-					},
-				},
-			}
+				}
 			{{- end }}
 		{{- end }}
 		{{- range $rel := $tbl.HasMany }}
 			{{- if and $rel.ChildTable $rel.ChildTable.Schema }}
-			Schema.{{ $scName }}.{{ $tName }}.{{ $rel.FieldName }} = relation.HasMany[
-				{{ $rel.ParentModel }},
-				{{ $rel.ChildModel }},
-				{{ $rel.ChildMutator }},
-			]{
-				Relation: relation.Relation[
+				{{ $mName }}Schema.{{ $rel.FieldName }} = relation.HasMany[
 					{{ $rel.ParentModel }},
 					{{ $rel.ChildModel }},
 					{{ $rel.ChildMutator }},
 				]{
-					ForeignKeyColumns: []contract.Column[
+					Relation: relation.Relation[
+						{{ $rel.ParentModel }},
 						{{ $rel.ChildModel }},
+						{{ $rel.ChildMutator }},
 					]{
-						{{- range $col := $rel.ForeignKeyCols }}
-							Schema.{{ $rel.ChildTable.Schema.ToGoPascalName }}.{{ $rel.ChildTable.ToGoTableName }}.{{ $col.ToGoPascalName }},
-						{{- end }}
+						LocalKeyColumns: []contract.Column[
+							{{ $rel.ParentModel }},
+						]{
+							{{- range $col := $rel.LocalKeyCols }}
+								{{ $mName }}Schema.{{ $col.ToGoPascalName }},
+							{{- end }}
+						},
+						ForeignKeyColumns: []contract.Column[
+							{{ $rel.ChildModel }},
+						]{
+							{{- range $col := $rel.ForeignKeyCols }}
+								{{ $rel.ChildModel }}Schema.{{ $col.ToGoPascalName }},
+							{{- end }}
+						},
+						ChildQueryFactory: New{{ $rel.ChildModel }}Query,
+						LocalKeyExtractor: func(
+							p *{{ $rel.ParentModel }},
+						) any {
+							{{- if eq (len $rel.LocalKeyCols) 1 }}
+								return p.{{ (index $rel.LocalKeyCols 0).ToGoPascalName }}
+							{{- else }}
+								return []any{
+									{{- range $col := $rel.LocalKeyCols }}
+										p.{{ $col.ToGoPascalName }},
+									{{- end }}
+								}
+							{{- end }}
+						},
+						ForeignKeyExtractor: func(
+							c *{{ $rel.ChildModel }},
+						) any {
+							{{- if eq (len $rel.ForeignKeyCols) 1 }}
+								return c.{{ (index $rel.ForeignKeyCols 0).ToGoPascalName }}
+							{{- else }}
+								return []any{
+									{{- range $col := $rel.ForeignKeyCols }}
+										c.{{ $col.ToGoPascalName }},
+									{{- end }}
+								}
+							{{- end }}
+						},
+						Hydrator: func(
+							p *{{ $rel.ParentModel }},
+							children []{{ $rel.ChildModel }},
+						) {
+							ptrs := make([]*{{ $rel.ChildModel }}, len(children))
+							for i := range children {
+								ptrs[i] = &children[i]
+							}
+							p.{{ $rel.FieldName }} = ptrs
+						},
 					},
-					ChildQueryFactory: New{{ $rel.ChildModel }}Query,
+				}
+			{{- end }}
+		{{- end }}
+		{{- range $rel := $tbl.BelongsToMany }}
+			{{- if and $rel.ChildTable $rel.ChildTable.Schema $rel.ChildForeignKeyCol $rel.ParentKeyCol }}
+				{{ $mName }}Schema.{{ $rel.FieldName }} = relation.BelongsToMany[
+					{{ $rel.ParentModel }},
+					{{ $rel.ChildModel }},
+					{{ $rel.ChildMutator }},
+				]{
+					PivotSchema:             {{ printf "%q" $rel.JoinTableSchema }},
+					PivotTable:              {{ printf "%q" $rel.JoinTable }},
+					PivotForeignKeyToParent: {{ printf "%q" $rel.JoinTableFK1 }},
+					PivotForeignKeyToChild:  {{ printf "%q" $rel.JoinTableFK2 }},
+					LocalKeyColumn:          {{ $mName }}Schema.{{ $rel.ParentKeyCol.ToGoPascalName }},
+					ChildForeignKeyColumn:   {{ $rel.ChildModel }}Schema.{{ $rel.ChildForeignKeyCol.ToGoPascalName }},
+					ChildQueryFactory:       New{{ $rel.ChildModel }}Query,
 					LocalKeyExtractor: func(
 						p *{{ $rel.ParentModel }},
 					) any {
-						{{- if eq (len $rel.LocalKeyCols) 1 }}
-						return p.{{ (index $rel.LocalKeyCols 0).ToGoPascalName }}
-						{{- else }}
-						return []any{
-							{{- range $col := $rel.LocalKeyCols }}
-								p.{{ $col.ToGoPascalName }},
-							{{- end }}
-						}
-						{{- end }}
+						return p.{{ $rel.ParentKeyCol.ToGoPascalName }}
 					},
-					ForeignKeyExtractor: func(
+					ChildKeyExtractor: func(
 						c *{{ $rel.ChildModel }},
 					) any {
-						{{- if eq (len $rel.ForeignKeyCols) 1 }}
-						return c.{{ (index $rel.ForeignKeyCols 0).ToGoPascalName }}
-						{{- else }}
-						return []any{
-							{{- range $col := $rel.ForeignKeyCols }}
-								c.{{ $col.ToGoPascalName }},
-							{{- end }}
-						}
-						{{- end }}
+						return c.{{ $rel.ChildForeignKeyCol.ToGoPascalName }}
 					},
 					Hydrator: func(
 						p *{{ $rel.ParentModel }},
@@ -183,47 +249,10 @@ func init() {
 						}
 						p.{{ $rel.FieldName }} = ptrs
 					},
-				},
-			}
+				}
 			{{- end }}
 		{{- end }}
-		{{- range $rel := $tbl.BelongsToMany }}
-			{{- if and $rel.ChildTable $rel.ChildTable.Schema $rel.ChildForeignKeyCol $rel.ParentKeyCol }}
-			Schema.{{ $scName }}.{{ $tName }}.{{ $rel.FieldName }} = relation.BelongsToMany[
-				{{ $rel.ParentModel }},
-				{{ $rel.ChildModel }},
-				{{ $rel.ChildMutator }},
-			]{
-				PivotSchema:             {{ printf "%q" $rel.JoinTableSchema }},
-				PivotTable:              {{ printf "%q" $rel.JoinTable }},
-				PivotForeignKeyToParent: {{ printf "%q" $rel.JoinTableFK1 }},
-				PivotForeignKeyToChild:  {{ printf "%q" $rel.JoinTableFK2 }},
-				ChildForeignKeyColumn:   Schema.{{ $rel.ChildTable.Schema.ToGoPascalName }}.{{ $rel.ChildTable.ToGoTableName }}.{{ $rel.ChildForeignKeyCol.ToGoPascalName }},
-				ChildQueryFactory:       New{{ $rel.ChildModel }}Query,
-				LocalKeyExtractor: func(
-					p *{{ $rel.ParentModel }},
-				) any {
-					return p.{{ $rel.ParentKeyCol.ToGoPascalName }}
-				},
-				ChildKeyExtractor: func(
-					c *{{ $rel.ChildModel }},
-				) any {
-					return c.{{ $rel.ChildForeignKeyCol.ToGoPascalName }}
-				},
-				Hydrator: func(
-					p *{{ $rel.ParentModel }},
-					children []{{ $rel.ChildModel }},
-				) {
-					ptrs := make([]*{{ $rel.ChildModel }}, len(children))
-					for i := range children {
-						ptrs[i] = &children[i]
-					}
-					p.{{ $rel.FieldName }} = ptrs
-				},
-			}
-			{{- end }}
-		{{- end }}
-		{{- end }}
-	{{- end }}
 }
+	{{- end }}
+{{- end }}
 {{- end }}

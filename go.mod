@@ -9,7 +9,7 @@ require (
 	github.com/jinzhu/inflection v1.0.0
 	github.com/pganalyze/pg_query_go/v6 v6.2.5
 	github.com/stretchr/testify v1.12.1
-	github.com/uthereal/scheme-runtime-psql-go v1.1.1
+	github.com/uthereal/scheme-runtime-psql-go v1.2.0
 	github.com/wasilibs/go-pgquery v0.0.0-20261201015026-6cf36888cb11
 	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
 )

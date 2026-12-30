@@ -76,6 +76,30 @@ func TestRun(t *testing.T) {
 					"column.Column[PublicDevice, net.HardwareAddr]",
 				)
 				assert.Contains(t, schemaStr, "NullableIntervalColumn")
+
+				relBytes, err := os.ReadFile(
+					filepath.Join(outDir, "relations.go"),
+				)
+				require.NoError(t, err)
+				relStr := string(relBytes)
+				assert.Contains(
+					t, relStr,
+					"LocalKeyColumns: []contract.Column[PublicPost]{\n"+
+						"\t\t\t\tPublicPostSchema.AuthorID,\n\t\t\t}",
+				)
+				assert.Contains(
+					t, relStr,
+					"LocalKeyColumns: []contract.Column[PublicUser]{\n"+
+						"\t\t\t\tPublicUserSchema.ID,\n\t\t\t}",
+				)
+				assert.Regexp(
+					t, `LocalKeyColumn:\s+PublicUserSchema\.ID,`,
+					relStr,
+				)
+				assert.Regexp(
+					t, `LocalKeyColumn:\s+PublicGroupSchema\.ID,`,
+					relStr,
+				)
 			},
 		},
 		{
@@ -92,9 +116,21 @@ func TestRun(t *testing.T) {
 				)
 				require.NoError(t, err)
 				content := string(relBytes)
-				assert.Contains(t, content, "Schema.Public.Child.TenantID")
-				assert.Contains(t, content, "Schema.Public.Child.ParentID")
+				assert.Contains(t, content, "PublicChildSchema.TenantID")
+				assert.Contains(t, content, "PublicChildSchema.ParentID")
 				assert.Contains(t, content, "[]any{")
+				assert.Contains(
+					t, content,
+					"LocalKeyColumns: []contract.Column[PublicChild]{\n"+
+						"\t\t\t\tPublicChildSchema.TenantID,\n"+
+						"\t\t\t\tPublicChildSchema.ParentID,\n\t\t\t}",
+				)
+				assert.Contains(
+					t, content,
+					"LocalKeyColumns: []contract.Column[PublicParent]{\n"+
+						"\t\t\t\tPublicParentSchema.TenantID,\n"+
+						"\t\t\t\tPublicParentSchema.ID,\n\t\t\t}",
+				)
 			},
 		},
 		{
@@ -121,7 +157,7 @@ func TestRun(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(
 					t, string(schemaBytes),
-					"type schemaNamespaceNexus struct {\n\tUser schemaTableNexusUser",
+					"var NexusUserSchema = schemaTableNexusUser{",
 				)
 				assert.Contains(
 					t, string(schemaBytes), "column.UUIDColumn[NexusUser]",
@@ -173,8 +209,8 @@ func TestRun(t *testing.T) {
 					filepath.Join(outDir, "models.go"),
 				)
 				require.NoError(t, err)
-				assert.Contains(
-					t, string(modelsBytes), "AddressBilling *FleetAddress",
+				assert.Regexp(
+					t, `AddressBilling\s+\*FleetAddress`, string(modelsBytes),
 				)
 				assert.NotContains(
 					t, string(modelsBytes), "FleetAddress *FleetAddress",
@@ -197,8 +233,8 @@ func TestRun(t *testing.T) {
 				modelsStr := string(modelsBytes)
 				assert.Contains(t, modelsStr, "type PublicUser struct {")
 				assert.Contains(t, modelsStr, "type PublicPost struct {")
-				assert.Contains(t, modelsStr, "Posts []*PublicPost")
-				assert.Contains(t, modelsStr, "User *PublicUser")
+				assert.Regexp(t, `Posts\s+\[\]\*PublicPost`, modelsStr)
+				assert.Regexp(t, `User\s+\*PublicUser`, modelsStr)
 				assert.NotContains(t, modelsStr, "LegacyNote")
 
 				queryBytes, err := os.ReadFile(

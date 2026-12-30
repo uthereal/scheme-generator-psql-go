@@ -1,33 +1,25 @@
 package {{ .PackageName }}
+{{- range $tbl := .Tables }}
+	{{- $mName := $tbl.ToGoModelName }}
 
-// Dehydrate maps mutator payloads to column slices.
-var Dehydrate = struct {
-	{{- range $tbl := .Tables }}
-		{{- $mName := $tbl.ToGoModelName }}
-		{{ $mName }} func(*{{ $mName }}Mutator) ([]string, []any)
+// Dehydrate{{ $mName }} maps mutator payloads to column slices.
+func Dehydrate{{ $mName }}(
+	mutator *{{ $mName }}Mutator,
+) ([]string, []any) {
+	var cols []string
+	var vals []any
+	{{- if and $tbl.Columns $tbl.Schema }}
+		tbl := {{ $mName }}Schema
+		{{- range $tbl.Columns }}
+			if mutator.{{ .ToGoPascalName }}.IsSet {
+				cols = append(
+					cols,
+					tbl.{{ .ToGoPascalName }}.ColumnName(),
+				)
+				vals = append(vals, mutator.{{ .ToGoPascalName }}.Value)
+			}
+		{{- end }}
 	{{- end }}
-}{
-	{{- range $tbl := .Tables }}
-		{{- $mName := $tbl.ToGoModelName }}
-		{{- $tName := $tbl.ToGoTableName }}
-		{{ $mName }}: func(
-			mutator *{{ $mName }}Mutator,
-		) ([]string, []any) {
-			var cols []string
-			var vals []any
-			{{- if and $tbl.Columns $tbl.Schema }}
-			tbl := Schema.{{ $tbl.Schema.ToGoPascalName }}.{{ $tName }}
-			{{- range $tbl.Columns }}
-				if mutator.{{ .ToGoPascalName }}.IsSet {
-					cols = append(
-						cols,
-						tbl.{{ .ToGoPascalName }}.ColumnName(),
-					)
-					vals = append(vals, mutator.{{ .ToGoPascalName }}.Value)
-				}
-			{{- end }}
-			{{- end }}
-			return cols, vals
-		},
-	{{- end }}
+	return cols, vals
 }
+{{- end }}
